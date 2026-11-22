@@ -15149,6 +15149,39 @@ app.get("/api/prices", async (req, res) => {
   })), wantsLiveQuotes ? 4800 : 2200, null);
   symbols.forEach(hydrateSavedSymbol);
 
+  if (wantsLiveQuotes) {
+    symbols.forEach((symbol) => {
+      const cached = livePriceCache.get(symbol);
+      const cachedPrice = toNumberOrNull(cached?.price);
+      const hasFreshLiveQuote =
+        cachedPrice !== null &&
+        cachedPrice > 0 &&
+        Date.now() - (cached?.fetchedAt || 0) < 45 * 1000;
+
+      if (!hasFreshLiveQuote) {
+        delete prices[symbol];
+        details[symbol] = {
+          ...details[symbol],
+          change: null,
+          percentChange: null,
+          source: null,
+          quoteFetchedAt: null
+        };
+        return;
+      }
+
+      prices[symbol] = cachedPrice;
+      details[symbol] = {
+        ...details[symbol],
+        change: toNumberOrNull(cached.change),
+        percentChange: toNumberOrNull(cached.percentChange),
+        previousClose: toNumberOrNull(cached.previousClose),
+        source: cached.source || details[symbol]?.source || null,
+        quoteFetchedAt: new Date(cached.fetchedAt).toISOString()
+      };
+    });
+  }
+
   const staleSymbols = symbols.filter((symbol) => {
     const cached = livePriceCache.get(symbol);
     return (

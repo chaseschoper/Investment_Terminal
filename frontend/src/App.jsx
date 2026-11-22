@@ -3991,6 +3991,9 @@ const normalizeSymbolList = (symbols = []) =>
     .map((symbol) => String(symbol || "").trim().toUpperCase())
     .filter(Boolean))];
 
+const buildResearchPriceRequestKey = (page, symbols = []) =>
+  `${page}:${normalizeSymbolList(symbols).join(",")}`;
+
 const normalizeStockSearchSymbol = (symbol) => {
   const cleanSymbol = String(symbol || "").trim().toUpperCase();
   return /^[A-Z]{1,5}\.[A-Z]$/.test(cleanSymbol)
@@ -5958,6 +5961,9 @@ const [hasMeaningfulSavedLists, setHasMeaningfulSavedLists] =
 
   const [compareData, setCompareData] =
     useState([]);
+
+  const [researchPriceSnapshot, setResearchPriceSnapshot] =
+    useState({ key: "", prices: {}, status: "idle", updatedAt: null });
 
   const [similarCompanies, setSimilarCompanies] =
     useState([]);
@@ -8621,6 +8627,76 @@ const loadUserData = async (
     }
   };
 
+  useEffect(() => {
+    if (activePage !== "comparison" && activePage !== "projections") return undefined;
+    const symbols = activePage === "comparison"
+      ? normalizeSymbolList(compareTickers)
+      : normalizeSymbolList([ticker]);
+    if (!symbols.length) return undefined;
+
+    const requestKey = buildResearchPriceRequestKey(activePage, symbols);
+    let isActive = true;
+    let refreshTimer;
+
+    const loadResearchPrices = async (initial = false) => {
+      if (initial) {
+        setResearchPriceSnapshot({
+          key: requestKey,
+          prices: {},
+          status: "loading",
+          updatedAt: null
+        });
+      }
+
+      try {
+        const response = await axios.get(`${API_URL}/api/prices`, {
+          params: {
+            symbols: symbols.join(","),
+            live: "1",
+            _: Date.now()
+          },
+          timeout: 8000
+        });
+        if (!isActive) return;
+
+        const livePrices = Object.fromEntries(
+          Object.entries(response.data?.prices || {})
+            .filter(([symbol, price]) => symbols.includes(symbol) && isNumber(price) && price > 0)
+        );
+        const missingSymbols = symbols.filter((symbol) => !isNumber(livePrices[symbol]));
+        setResearchPriceSnapshot({
+          key: requestKey,
+          prices: livePrices,
+          status: missingSymbols.length ? "partial" : "ready",
+          updatedAt: Date.now()
+        });
+      } catch (error) {
+        console.error("Fresh research-page prices failed", error);
+        if (isActive) {
+          setResearchPriceSnapshot({
+            key: requestKey,
+            prices: {},
+            status: "error",
+            updatedAt: null
+          });
+        }
+      } finally {
+        if (isActive) {
+          refreshTimer = window.setTimeout(
+            () => loadResearchPrices(false),
+            getMarketClock(new Date()).tone === "open" ? 30 * 1000 : 2 * 60 * 1000
+          );
+        }
+      }
+    };
+
+    loadResearchPrices(true);
+    return () => {
+      isActive = false;
+      window.clearTimeout(refreshTimer);
+    };
+  }, [activePage, ticker, compareTickers]);
+
   const loadPortfolioPrice = async (symbol) => {
     await loadSavedPrices([symbol]);
   };
@@ -9938,7 +10014,16 @@ const currentYearEarningsGrowth = calculateEstimateGrowth(
   estimateCurrentYearCard?.earnings,
   previousYearEstimate?.earnings
 );
-const projectionSymbol = String(stockData?.symbol || ticker || "").toUpperCase();
+const projectionSymbol = String(ticker || stockData?.symbol || "").toUpperCase();
+const projectionPriceRequestKey = buildResearchPriceRequestKey("projections", [projectionSymbol]);
+const hasCurrentProjectionPriceSnapshot =
+  activePage === "projections" && researchPriceSnapshot.key === projectionPriceRequestKey;
+const projectionCurrentPrice = hasCurrentProjectionPriceSnapshot
+  ? researchPriceSnapshot.prices[projectionSymbol]
+  : null;
+const projectionPriceStatus = hasCurrentProjectionPriceSnapshot
+  ? researchPriceSnapshot.status
+  : "loading";
 const projectionSettingsByCase =
   savedProjections[projectionSymbol] ||
   Object.fromEntries(
@@ -10047,7 +10132,7 @@ const buildProjectionRows = (caseId) => PROJECTION_YEARS.reduce((rows, year) => 
   const highPe = parseInputNumber(getProjectionInputValue(caseId, "highPe", year));
   const lowPrice = isNumber(eps) && isNumber(lowPe) ? eps * lowPe : null;
   const highPrice = isNumber(eps) && isNumber(highPe) ? eps * highPe : null;
-  const currentPrice = stockData?.price;
+  const currentPrice = projectionCurrentPrice;
 
   rows.push({
     year,
@@ -11939,6 +12024,16 @@ const comparisonMetricGroupsForStock = (stock = {}) => [
   }
 ];
 
+const comparisonPriceRequestKey = buildResearchPriceRequestKey("comparison", compareTickers);
+const hasCurrentComparisonPriceSnapshot =
+  activePage === "comparison" && researchPriceSnapshot.key === comparisonPriceRequestKey;
+const comparisonLivePrices = hasCurrentComparisonPriceSnapshot
+  ? researchPriceSnapshot.prices
+  : {};
+const comparisonPriceStatus = hasCurrentComparisonPriceSnapshot
+  ? researchPriceSnapshot.status
+  : "loading";
+
 const comparisonSection = (
   <section className="comparison-page" id="comparison">
     <div className="financial-statement-hero comparison-hero">
@@ -11996,7 +12091,11 @@ const comparisonSection = (
       </div>
 
       <div className="comparison-price">
-        {formatPrice(stock.price)}
+        {isNumber(comparisonLivePrices[stock.symbol])
+          ? formatPrice(comparisonLivePrices[stock.symbol])
+          : comparisonPriceStatus === "error" || comparisonPriceStatus === "partial"
+            ? "Price unavailable"
+            : "Loading price..."}
       </div>
 
       {comparisonMetricGroupsForStock(stock).map((group) => (
@@ -16880,7 +16979,13 @@ return (
       )}
       <div>
         <strong>{stockData.symbol || ticker}</strong>
-        <span>{stockValue(formatPrice(stockData.price))}</span>
+        <span>
+          {isNumber(projectionCurrentPrice)
+            ? formatPrice(projectionCurrentPrice)
+            : projectionPriceStatus === "error" || projectionPriceStatus === "partial"
+              ? "Price unavailable"
+              : "Loading price..."}
+        </span>
       </div>
     </div>
   </div>
