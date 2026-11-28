@@ -131,30 +131,35 @@ export default function PerformanceLab({ apiUrl }) {
 
   return (
     <section className="performance-lab" aria-labelledby="performance-lab-title">
-      <header className="performance-hero">
-        <span className="home-feature-label">Historical performance</span>
-        <h2 id="performance-lab-title">Performance Lab</h2>
-        <p>See what $10,000 would have grown to, how it held up in a downturn, and how it compares with the market.</p>
+      <header className="financial-statement-hero comparison-hero performance-hero">
+        <div>
+          <span className="home-feature-label">Historical performance</span>
+          <h2 id="performance-lab-title">Performance Lab</h2>
+          <p>See what $10,000 would have grown to, how it held up in a downturn, and how it compares with the market.</p>
+        </div>
       </header>
 
-      <form className="performance-controls" onSubmit={runComparison}>
-        <label>Stocks or ETFs
+      <form className="financial-statement-toolbar performance-controls" onSubmit={runComparison}>
+        <label className="screener-filter">
+          <span>Stocks or ETFs</span>
           <input value={tickers} onChange={(event) => setTickers(event.target.value)}
             placeholder="AAPL, MSFT, NVDA" autoComplete="off" maxLength={60} />
         </label>
-        <label>Benchmark
+        <label className="screener-filter">
+          <span>Benchmark</span>
           <select value={benchmark} onChange={(event) => setBenchmark(event.target.value)}>
             <option value="SPY">SPY · S&amp;P 500</option>
             <option value="QQQ">QQQ · Nasdaq-100</option>
           </select>
         </label>
-        <label>Return type
+        <label className="screener-filter">
+          <span>Return type</span>
           <select value={mode} onChange={(event) => setMode(event.target.value)}>
             <option value="adjusted">Dividend-adjusted</option>
             <option value="price">Price only</option>
           </select>
         </label>
-        <button type="submit">Run comparison</button>
+        <button type="submit" className="stock-search-button">Run comparison</button>
         {validation && <p className="performance-notice" role="alert">{validation}</p>}
       </form>
 
