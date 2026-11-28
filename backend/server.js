@@ -16241,6 +16241,41 @@ app.get("/api/market-indices", async (req, res) => {
   return res.json({ indices: [], updatedAt: new Date().toISOString() });
 });
 
+app.get("/api/performance-history", async (req, res) => {
+  const symbols = [...new Set(String(req.query.symbols || "").toUpperCase()
+    .split(",").map((symbol) => symbol.trim()).filter(Boolean))];
+  const mode = req.query.mode || "adjusted";
+  if (!symbols.length || symbols.length > 4 ||
+      symbols.some((symbol) => !/^[A-Z0-9][A-Z0-9.-]{0,11}$/.test(symbol) || isBlockedStockOnlySymbol(symbol)) ||
+      !["adjusted", "price"].includes(mode)) {
+    return res.status(400).json({ error: "Choose up to four stock or ETF symbols and a valid return type." });
+  }
+
+  const end = new Date();
+  const to = end.toLocaleDateString("en-CA", { timeZone: "America/New_York" });
+  const start = new Date(`${to}T00:00:00Z`);
+  start.setUTCFullYear(start.getUTCFullYear() - 5);
+  const from = start.toISOString().slice(0, 10);
+  const path = mode === "adjusted" ? "dividend-adjusted" : "light";
+  const histories = await Promise.all(symbols.map(async (symbol) => {
+    const rows = await getFmpFastData(
+      `performance-history:${mode}:${symbol}`,
+      `https://financialmodelingprep.com/stable/historical-price-eod/${path}`,
+      { params: { symbol, from, to }, timeout: 6500, ttlMs: 60 * 60 * 1000 }
+    );
+    const closes = new Map();
+    for (const row of Array.isArray(rows) ? rows : []) {
+      const date = row?.date;
+      const close = toNumberOrNull(mode === "adjusted" ? row?.adjClose : row?.price);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(date) && date >= from && date <= to && close > 0) {
+        closes.set(date, close);
+      }
+    }
+    return [symbol, [...closes].sort(([a], [b]) => a.localeCompare(b))];
+  }));
+  return res.json({ histories: Object.fromEntries(histories) });
+});
+
 app.get("/api/price-history/:ticker", async (req, res) => {
   try {
     const requestedTicker = req.params.ticker.trim().toUpperCase();

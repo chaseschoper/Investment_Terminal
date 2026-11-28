@@ -20,6 +20,7 @@ import {
   useState
 } from "react";
 import { createPortal } from "react-dom";
+import PerformanceLab from "./PerformanceLab";
 const formatMoney = (value) => {
 
   if (value === null || value === undefined) return "N/A";
@@ -1063,6 +1064,13 @@ const renderOverviewGuideIcon = (icon) => {
 
 const HOME_FEATURES = [
   {
+    id: "performance-lab",
+    icon: "fundamental",
+    label: "Performance Lab",
+    title: "See how $10,000 would have grown",
+    text: "Compare stocks with SPY or QQQ and see historical returns and drawdowns over the same trading dates."
+  },
+  {
     id: "market-overview",
     icon: "market",
     label: "Market Overview",
@@ -1337,7 +1345,8 @@ const HOME_FOOTER_GROUPS = [
       ["financial-statements", "Financial Statements"],
       ["fundamental-charts", "Fundamental Charts"],
       ["projections", "Projections"],
-      ["comparison", "Compare"]
+      ["comparison", "Compare"],
+      ["performance-lab", "Performance Lab"]
     ]
   },
   {
@@ -12986,6 +12995,7 @@ return (
         ["fundamental-charts", "Fundamental Charts"],
         ["projections", "Projections"],
         ["comparison", "Compare"],
+        ["performance-lab", "Performance Lab"],
         ["stock-screener", "Stock Screener"],
         ["dcf-calculator", "DCF Calculator"],
         ["market-overview", "Market Overview"],
@@ -17210,6 +17220,7 @@ return (
     )}
 
 {activePage === "comparison" && comparisonSection}
+{activePage === "performance-lab" && <PerformanceLab apiUrl={API_URL} />}
 
 {/* PORTFOLIO TRACKER */}
 
