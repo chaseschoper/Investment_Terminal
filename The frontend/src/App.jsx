@@ -21,6 +21,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import PerformanceLab from "./PerformanceLab";
+import { ResearchLab } from "./ResearchLabs";
 const formatMoney = (value) => {
 
   if (value === null || value === undefined) return "N/A";
@@ -1064,6 +1065,20 @@ const renderOverviewGuideIcon = (icon) => {
 
 const HOME_FEATURES = [
   {
+    id: "dividend-lab",
+    icon: "market",
+    label: "Dividend Lab",
+    title: "Follow the payout",
+    text: "Explore dividend history, payout coverage, and the estimated income from your shares."
+  },
+  {
+    id: "earnings-lab",
+    icon: "calendar",
+    label: "Earnings Lab",
+    title: "See what moved after earnings",
+    text: "Compare actual results with estimates and see how prices moved around each report."
+  },
+  {
     id: "performance-lab",
     icon: "fundamental",
     label: "Performance Lab",
@@ -1346,7 +1361,9 @@ const HOME_FOOTER_GROUPS = [
       ["fundamental-charts", "Fundamental Charts"],
       ["projections", "Projections"],
       ["comparison", "Compare"],
-      ["performance-lab", "Performance Lab"]
+      ["performance-lab", "Performance Lab"],
+      ["dividend-lab", "Dividend Lab"],
+      ["earnings-lab", "Earnings Lab"]
     ]
   },
   {
@@ -12996,6 +13013,8 @@ return (
         ["projections", "Projections"],
         ["comparison", "Compare"],
         ["performance-lab", "Performance Lab"],
+        ["dividend-lab", "Dividend Lab"],
+        ["earnings-lab", "Earnings Lab"],
         ["stock-screener", "Stock Screener"],
         ["dcf-calculator", "DCF Calculator"],
         ["market-overview", "Market Overview"],
@@ -17221,6 +17240,8 @@ return (
 
 {activePage === "comparison" && comparisonSection}
 {activePage === "performance-lab" && <PerformanceLab apiUrl={API_URL} />}
+{activePage === "dividend-lab" && <ResearchLab key="dividend" kind="dividend" apiUrl={API_URL} />}
+{activePage === "earnings-lab" && <ResearchLab key="earnings" kind="earnings" apiUrl={API_URL} />}
 
 {/* PORTFOLIO TRACKER */}
 

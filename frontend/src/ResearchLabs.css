@@ -1,0 +1,19 @@
+.research-lab .research-lab-search {
+  display: grid;
+  grid-template-columns: minmax(0, 320px) auto;
+  justify-content: start;
+}
+.research-lab-search p {
+  grid-column: 1 / -1;
+  color: #f5cf93;
+}
+.research-lab-summary { margin-top: 16px; }
+.research-lab-summary article { border-top-color: #38bdf8; }
+.research-lab-summary .performance-symbol { color: #67e8f9; }
+.research-lab small { color: var(--perf-muted); }
+.research-lab-summary .screener-filter { max-width: 180px; }
+.research-lab td small { display: block; }
+.research-lab .performance-toolbar a { color: #67e8f9; }
+@media (max-width: 480px) {
+  .research-lab .research-lab-search { grid-template-columns: minmax(0, 1fr); justify-content: stretch; }
+}

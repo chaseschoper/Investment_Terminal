@@ -1652,7 +1652,8 @@ async function getFmpFastData(cacheKey, url, {
   params = {},
   timeout = 1200,
   ttlMs = FMP_FAST_DATA_CACHE_TTL_MS,
-  emptyTtlMs = 2 * 60 * 1000
+  emptyTtlMs = 2 * 60 * 1000,
+  allowEmptyArray = false
 } = {}) {
   if (!process.env.FMP_API_KEY || !canUseFmp()) return null;
   const key = `fast:${cacheKey}`;
@@ -1669,10 +1670,11 @@ async function getFmpFastData(cacheKey, url, {
     headers: { "User-Agent": "Mozilla/5.0" }
   }).then((response) => {
     const data = response.data;
-    const result = isFmpErrorPayload(data) || (Array.isArray(data) && data.length === 0) ? null : data;
+    const isEmptyArray = Array.isArray(data) && data.length === 0;
+    const result = isFmpErrorPayload(data) || (isEmptyArray && !allowEmptyArray) ? null : data;
     fmpFastDataCache.set(key, {
       data: result,
-      expiresAt: Date.now() + (result ? ttlMs : emptyTtlMs)
+      expiresAt: Date.now() + (result && !isEmptyArray ? ttlMs : emptyTtlMs)
     });
     return result;
   }).catch((err) => {
@@ -16241,6 +16243,50 @@ app.get("/api/market-indices", async (req, res) => {
   return res.json({ indices: [], updatedAt: new Date().toISOString() });
 });
 
+app.get("/api/dividend-lab/:ticker", async (req, res) => {
+  const symbol = req.params.ticker.trim().toUpperCase();
+  if (!/^[A-Z0-9][A-Z0-9.-]{0,11}$/.test(symbol) || isBlockedStockOnlySymbol(symbol)) {
+    return res.status(400).json({ error: "Enter a U.S. stock or ETF ticker." });
+  }
+  const read = (path, params = {}) => getFmpFastData(
+    `dividend-lab:${path}:${symbol}`,
+    `https://financialmodelingprep.com/stable/${path}`,
+    { params: { symbol, ...params }, timeout: 6000, ttlMs: 6 * 60 * 60 * 1000, allowEmptyArray: true }
+  );
+  const [dividends, income, cashflow] = await Promise.all([
+    read("dividends", { limit: 300 }),
+    read("income-statement", { period: "annual", limit: 2 }),
+    read("cash-flow-statement", { period: "annual", limit: 2 })
+  ]);
+  if (!Array.isArray(dividends)) {
+    return res.status(503).json({ error: "Dividend history is currently unavailable for this ticker." });
+  }
+  const rows = dividends.map((row) => ({
+    date: row.date,
+    paymentDate: row.paymentDate,
+    amount: toNumberOrNull(row.dividend),
+    adjusted: toNumberOrNull(row.adjDividend),
+    frequency: row.frequency || ""
+  })).filter((row) => parseCalendarIsoDate(row.date) && (row.amount > 0 || row.adjusted > 0))
+    .sort((a, b) => b.date.localeCompare(a.date));
+  const cash = (Array.isArray(cashflow) ? cashflow : []).find((row) => parseCalendarIsoDate(row.date));
+  const matchingIncome = (Array.isArray(income) ? income : []).find((row) =>
+    cash && row.date === cash.date && row.reportedCurrency === cash.reportedCurrency
+  );
+  const paid = toNumberOrNull(cash?.commonDividendsPaid);
+  return res.json({
+    symbol, rows,
+    asOf: new Date().toLocaleDateString("en-CA", { timeZone: "America/New_York" }),
+    coverage: cash && paid !== null ? {
+      date: cash.date,
+      currency: cash.reportedCurrency,
+      paid: Math.abs(paid),
+      earnings: toNumberOrNull(matchingIncome?.netIncome),
+      freeCashFlow: toNumberOrNull(cash.freeCashFlow)
+    } : null
+  });
+});
+
 app.get("/api/performance-history", async (req, res) => {
   const symbols = [...new Set(String(req.query.symbols || "").toUpperCase()
     .split(",").map((symbol) => symbol.trim()).filter(Boolean))];
@@ -21619,6 +21665,7 @@ app.get("/api/earnings-report/:symbol", async (req, res) => {
       return {
         symbol,
         date: String(row.date || row.period || "").slice(0, 10),
+        releaseTime: firstText(row.releaseTime, row.time),
         epsActual,
         epsEstimated,
         revenueActual,
@@ -21677,6 +21724,7 @@ app.get("/api/earnings-report/:symbol", async (req, res) => {
     };
     const mergeMissingReportValues = (preferred, fallback) => {
       const merged = { ...fallback, ...preferred };
+      if (preferred.date === fallback.date) merged.releaseTime = preferred.releaseTime || fallback.releaseTime;
       [
         "epsActual",
         "epsEstimated",
