@@ -9060,15 +9060,10 @@ const latestQuarterlyProfitMarginFromChart = latestQuarterlyMetricValue(
   mergedMarginHistory,
   "profitMargin"
 );
-const latestGrossMarginMetricValue = isNumber(latestQuarterlyGrossMarginFromChart)
-  ? latestQuarterlyGrossMarginFromChart
-  : null;
-const latestOperatingMarginMetricValue = isNumber(latestQuarterlyOperatingMarginFromChart)
-  ? latestQuarterlyOperatingMarginFromChart
-  : null;
-const latestProfitMarginMetricValue = isNumber(latestQuarterlyProfitMarginFromChart)
-  ? latestQuarterlyProfitMarginFromChart
-  : null;
+// Profitability can load independently of quarterly chart history.
+const latestGrossMarginMetricValue = firstNumber(latestQuarterlyGrossMarginFromChart, stockData.grossMargins);
+const latestOperatingMarginMetricValue = firstNumber(latestQuarterlyOperatingMarginFromChart, stockData.operatingMargins);
+const latestProfitMarginMetricValue = firstNumber(latestQuarterlyProfitMarginFromChart, stockData.profitMargins);
 const visibleMarginHistory = filterRowsByHistoryRange(
   filterChartRowsByMode(mergedMarginHistory, financialChartMode),
   financialChartRange,
