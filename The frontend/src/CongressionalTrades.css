@@ -1,0 +1,31 @@
+.congressional-panel { margin-top: 0; }
+.congressional-filters {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr)) auto;
+  align-items: end;
+  gap: 12px;
+}
+.congressional-filters .screener-filter { min-width: 0; }
+.congressional-filters .screener-filter :is(input, select) {
+  box-sizing: border-box;
+  height: 46px;
+}
+.congressional-trades :is(th, td) { text-align: left; vertical-align: top; }
+.congressional-trades table small {
+  display: block;
+  max-width: 28ch;
+  margin-top: 3px;
+  color: var(--perf-muted);
+  font-weight: 400;
+  white-space: normal;
+}
+.congressional-trades td a { color: #67e8f9; }
+.congressional-more, .congressional-panel > p { margin-top: 12px; }
+.congressional-error { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 12px; }
+@media (max-width: 900px) {
+  .congressional-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .congressional-filters button { grid-column: 1 / -1; }
+}
+@media (max-width: 460px) {
+  .congressional-filters { grid-template-columns: minmax(0, 1fr); }
+}

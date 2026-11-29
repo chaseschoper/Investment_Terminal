@@ -16243,6 +16243,66 @@ app.get("/api/market-indices", async (req, res) => {
   return res.json({ indices: [], updatedAt: new Date().toISOString() });
 });
 
+app.get("/api/congressional-trades", async (req, res) => {
+  const symbol = String(req.query.symbol || "").trim().toUpperCase();
+  if (symbol && !/^[A-Z0-9][A-Z0-9.-]{0,11}$/.test(symbol)) {
+    return res.status(400).json({ error: "Enter a valid ticker." });
+  }
+
+  const feeds = await Promise.all(["House", "Senate"].map(async (chamber) => {
+    const path = `${chamber.toLowerCase()}-${symbol ? "trades" : "latest"}`;
+    const rows = await getFmpFastData(
+      `congressional-trades:${path}:${symbol}`,
+      `https://financialmodelingprep.com/stable/${path}`,
+      {
+        params: { ...(symbol ? { symbol } : {}), page: 0, limit: 100 },
+        timeout: 6500,
+        ttlMs: 30 * 60 * 1000,
+        allowEmptyArray: true
+      }
+    );
+    return { chamber, rows };
+  }));
+  const unavailable = feeds.filter(({ rows }) => !Array.isArray(rows)).map(({ chamber }) => chamber);
+  if (unavailable.length === feeds.length) {
+    return res.status(503).json({ error: "Congressional disclosures are temporarily unavailable." });
+  }
+
+  const isoDate = (value) => {
+    const date = String(value || "").slice(0, 10);
+    return parseCalendarIsoDate(date) ? date : null;
+  };
+  const officialLink = (value) => {
+    try {
+      const url = new URL(value);
+      return url.protocol === "https:" &&
+        ["efdsearch.senate.gov", "disclosures-clerk.house.gov", "clerk.house.gov"].includes(url.hostname)
+        ? url.href : null;
+    } catch {
+      return null;
+    }
+  };
+  const trades = feeds.flatMap(({ chamber, rows }) => (Array.isArray(rows) ? rows : [])
+    .filter((row) => row && (!symbol || String(row.symbol || "").toUpperCase() === symbol))
+    .map((row) => ({
+      chamber,
+      symbol: firstText(row.symbol),
+      member: firstText([row.firstName, row.lastName].filter(Boolean).join(" "), row.office),
+      district: firstText(row.district),
+      owner: firstText(row.owner),
+      asset: firstText(row.assetDescription),
+      assetType: firstText(row.assetType),
+      type: firstText(row.type),
+      amount: firstText(row.amount),
+      transactionDate: isoDate(row.transactionDate),
+      disclosureDate: isoDate(row.disclosureDate),
+      link: officialLink(row.link)
+    })));
+  trades.sort((a, b) => (b.disclosureDate || "").localeCompare(a.disclosureDate || "") ||
+    (b.transactionDate || "").localeCompare(a.transactionDate || ""));
+  return res.json({ symbol, trades, unavailable });
+});
+
 app.get("/api/dividend-lab/:ticker", async (req, res) => {
   const symbol = req.params.ticker.trim().toUpperCase();
   if (!/^[A-Z0-9][A-Z0-9.-]{0,11}$/.test(symbol) || isBlockedStockOnlySymbol(symbol)) {

@@ -21,6 +21,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import PerformanceLab from "./PerformanceLab";
+import CongressionalTrades from "./CongressionalTrades";
 import { ResearchLab } from "./ResearchLabs";
 const formatMoney = (value) => {
 
@@ -1065,6 +1066,13 @@ const renderOverviewGuideIcon = (icon) => {
 
 const HOME_FEATURES = [
   {
+    id: "congressional-trades",
+    icon: "market",
+    label: "Congressional Trades",
+    title: "Explore public trade disclosures",
+    text: "See reported House and Senate trades, filter by ticker or member, and open the original filings."
+  },
+  {
     id: "dividend-lab",
     icon: "market",
     label: "Dividend Lab",
@@ -1363,7 +1371,8 @@ const HOME_FOOTER_GROUPS = [
       ["comparison", "Compare"],
       ["performance-lab", "Performance Lab"],
       ["dividend-lab", "Dividend Lab"],
-      ["earnings-lab", "Earnings Lab"]
+      ["earnings-lab", "Earnings Lab"],
+      ["congressional-trades", "Congressional Trades"]
     ]
   },
   {
@@ -13014,6 +13023,7 @@ return (
         ["performance-lab", "Performance Lab"],
         ["dividend-lab", "Dividend Lab"],
         ["earnings-lab", "Earnings Lab"],
+        ["congressional-trades", "Congressional Trades"],
         ["stock-screener", "Stock Screener"],
         ["dcf-calculator", "DCF Calculator"],
         ["market-overview", "Market Overview"],
@@ -17247,6 +17257,7 @@ return (
 
 {activePage === "comparison" && comparisonSection}
 {activePage === "performance-lab" && <PerformanceLab apiUrl={API_URL} />}
+{activePage === "congressional-trades" && <CongressionalTrades apiUrl={API_URL} />}
 {activePage === "dividend-lab" && <ResearchLab key="dividend" kind="dividend" apiUrl={API_URL} />}
 {activePage === "earnings-lab" && <ResearchLab key="earnings" kind="earnings" apiUrl={API_URL} />}
 
