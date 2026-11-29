@@ -69,7 +69,7 @@ function earningsReaction(report, history) {
     return { value: changePercent(history[index][1], history[index - 1][1]), from: history[index - 1][0], to: firstDate, label: sameDay ? "Before open" : "Non-trading day" };
   }
   if (!history[index + 1]) return null;
-  return { value: changePercent(history[index + 1][1], history[index - 1][1]), from: history[index - 1][0], to: history[index + 1][0], label: "Two sessions · timing unknown" };
+  return { value: changePercent(history[index + 1][1], history[index - 1][1]), from: history[index - 1][0], to: history[index + 1][0] };
 }
 
 async function fetchJson(url, signal) {
@@ -242,7 +242,6 @@ function DividendResults({ data }) {
             ))}</tbody>
           </table>
         </div>
-        <p>Regular payout change compares consecutive split-adjusted payments of the same frequency. Income uses the latest regular dividend and its stated frequency, excludes special payouts, and is before taxes. Future payments can change.</p>
       </section>
     </>
   );
@@ -298,14 +297,13 @@ function EarningsResults({ data, symbol }) {
                   <td>{displayNumber(row.revenueActual, compact)}</td><td>{displayNumber(row.revenueEstimated, compact)}</td>
                   <td className={percentTone(row.revenueSurprisePercent)}>{percent(row.revenueSurprisePercent)}</td>
                   <td className={percentTone(reaction?.value)} title={reaction ? `${dateLabel(reaction.from)} to ${dateLabel(reaction.to)}` : undefined}>
-                    {percent(reaction?.value)}{reaction && <small>{reaction.label}</small>}
+                    {percent(reaction?.value)}{reaction?.label && <small>{reaction.label}</small>}
                   </td>
                 </tr>
               );
             })}</tbody>
           </table>
         </div>
-        <p>Price moves use daily closes. When the release time is unknown, the two-session window runs from the close before the report date to the close after it. A blank means there isn’t enough data to calculate a move.</p>
       </section>
     </>
   );

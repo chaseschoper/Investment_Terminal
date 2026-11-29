@@ -8,7 +8,7 @@
 .performance-hero {
   margin-bottom: 22px;
 }
-.performance-panel p, .performance-method { color: var(--perf-muted); line-height: 1.55; }
+.performance-panel p { color: var(--perf-muted); line-height: 1.55; }
 .performance-panel, .performance-summary article {
   background: #101a27;
   border: 1px solid #263a4e;
@@ -69,7 +69,7 @@
 .performance-lab table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
 .performance-lab th, .performance-lab td { padding: 10px; border-bottom: 1px solid #263a4e; text-align: right; white-space: nowrap; }
 .performance-lab th:first-child { text-align: left; }
-.performance-panel > p, .performance-method { font-size: .82rem; }
+.performance-panel > p { font-size: .82rem; }
 @media (max-width: 760px) {
   .performance-lab { padding-top: 22px; }
   .performance-lab .performance-controls { grid-template-columns: repeat(2, minmax(0, 1fr)); }

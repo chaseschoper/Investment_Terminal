@@ -7264,6 +7264,7 @@ useEffect(() => {
     if (cachedStock) firstStockLoadSettled.current = true;
     setCompanyDocuments(null);
     setSimilarCompanies([]);
+    setStockNews({ articles: [] });
     setActiveCompanyDocumentTab("results");
     setIsStockLoading(!cachedStock);
     if (activePage === "overview") {
@@ -7452,11 +7453,11 @@ useEffect(() => {
     if (activePage !== "overview" || activeStockOverviewSection !== "documents" || !loadedStockSymbol || loadedStockSymbol !== ticker || isStockLoading) return;
     let isActive = true;
     let retryTimer;
+    setIsCompanyDocumentsLoading(true);
 
     const loadCompanyDocuments = (attempt = 0) => {
       if (!isActive) return;
       let willRetry = false;
-      setIsCompanyDocumentsLoading(true);
       axios.get(`${API_URL}/api/company-documents/${ticker}${attempt > 0 ? "?refresh=1" : ""}`, { timeout: 45000 })
         .then((response) => {
           if (isActive) {
@@ -7510,11 +7511,10 @@ useEffect(() => {
     let isActive = true;
     let retryTimer;
 
+    setIsSimilarCompaniesLoading(true);
     const loadSimilarCompanies = (attempt = 0) => {
       if (!isActive) return;
       let willRetry = false;
-      setIsSimilarCompaniesLoading(true);
-
       axios.get(`${API_URL}/api/similar-companies/${ticker}`, { timeout: 18000 })
         .then((response) => {
           if (!isActive) return;
@@ -7700,10 +7700,9 @@ useEffect(() => {
     if (activePage !== "overview" || activeStockOverviewSection !== "news" || !loadedStockSymbol || loadedStockSymbol !== ticker || isStockLoading) return;
 
     let isActive = true;
-    setStockNews({ articles: [] });
+    setIsStockNewsLoading(true);
     const timer = window.setTimeout(async () => {
       try {
-        setIsStockNewsLoading(true);
         const response = await axios.get(`${API_URL}/api/news`, {
           params: { symbol: ticker, limit: 12, _: Date.now() },
           timeout: 9000
@@ -15612,7 +15611,15 @@ return (
         type="button"
         className={activeStockOverviewSection === section.id ? "active" : ""}
         aria-pressed={activeStockOverviewSection === section.id}
-        onClick={() => setActiveStockOverviewSection((current) => current === section.id ? "" : section.id)}
+        onClick={() => {
+          const opening = activeStockOverviewSection !== section.id;
+          if (opening) {
+            if (section.id === "documents") setIsCompanyDocumentsLoading(true);
+            if (section.id === "peers") setIsSimilarCompaniesLoading(true);
+            if (section.id === "news") setIsStockNewsLoading(true);
+          }
+          setActiveStockOverviewSection(opening ? section.id : "");
+        }}
       >
         {section.label}
       </button>
@@ -16851,7 +16858,7 @@ return (
       </div>
     ) : null}
 
-    {isCompanyDocumentsLoading && !companyDocuments || (!companyDocuments && stockData?.refreshing) ? (
+    {isCompanyDocumentsLoading && !companyDocuments?.available ? (
       <StockDataLoading label="Loading company documents..." />
     ) : !companyDocuments?.available ? (
       <div className="company-documents-empty">

@@ -252,11 +252,6 @@ export default function PerformanceLab({ apiUrl }) {
             </div>
             <p>* First and last calendar years show only the dates inside the comparison window.</p>
           </section>
-          <p className="performance-method">
-            Source: Financial Modeling Prep daily history. Each ticker starts at $10,000 on the first shared date.
-            {request.mode === "adjusted" ? " Dividend-adjusted prices account for distributions." : " Price returns exclude distributions."}
-            {" "}Drawdown measures the decline from the highest value reached during the selected period. Fees and taxes are excluded.
-          </p>
         </>
       )}
     </section>
