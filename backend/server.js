@@ -16243,6 +16243,98 @@ app.get("/api/market-indices", async (req, res) => {
   return res.json({ indices: [], updatedAt: new Date().toISOString() });
 });
 
+const isTechnicalTicker = (symbol) =>
+  /^[A-Z0-9][A-Z0-9.-]{0,11}$/.test(symbol) && !isBlockedStockOnlySymbol(symbol);
+
+async function loadTechnicalCandles(symbol, interval) {
+  const intraday = interval === "5min";
+  const now = new Date();
+  const today = getNewYorkDateKey(now);
+  const { hour, minute } = getNewYorkClockParts(now);
+  const beforeClose = !intraday && hour < 16;
+  const end = new Date(`${today}T00:00:00Z`);
+  if (beforeClose) end.setUTCDate(end.getUTCDate() - 1);
+  const to = end.toISOString().slice(0, 10);
+  const start = new Date(end);
+  start.setUTCDate(start.getUTCDate() - (intraday ? 14 : 760));
+  const from = start.toISOString().slice(0, 10);
+  const path = intraday ? "historical-chart/5min" : "historical-price-eod/full";
+  const rows = await getFmpFastData(
+    `technicals:${interval}:${symbol}${beforeClose ? ":before-close" : ""}`,
+    `https://financialmodelingprep.com/stable/${path}`,
+    { params: { symbol: TICKER_ALIASES[symbol] || symbol, from, to }, timeout: 5000,
+      ttlMs: intraday ? 60 * 1000 : 30 * 60 * 1000 }
+  );
+  // Leave one extra minute for the raw intraday response's cache lifetime.
+  const latestCompleteMinute = hour * 60 + minute - 6;
+  const byDate = new Map();
+  for (const row of Array.isArray(rows) ? rows : []) {
+    const date = String(row?.date || "").replace("T", " ").slice(0, intraday ? 16 : 10);
+    const session = date.slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(session) || session < from || session > to) continue;
+    if (intraday) {
+      const time = date.slice(11);
+      if (!/^\d{2}:\d{2}$/.test(time) || time < "09:30" || time >= "16:00") continue;
+      if (session === to && Number(time.slice(0, 2)) * 60 + Number(time.slice(3)) > latestCompleteMinute) continue;
+    }
+    const { open, high, low, close, volume } = row;
+    if (![open, high, low, close].every((value) => Number.isFinite(value) && value > 0) ||
+      high < Math.max(open, close) || low > Math.min(open, close)) continue;
+    byDate.set(date, { date, open, high, low, close, volume: Number.isFinite(volume) && volume >= 0 ? volume : null });
+  }
+  return [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date));
+}
+
+function dailyTechnicalMetrics(symbol, candles) {
+  const latest = candles.at(-1);
+  if (!latest) return null;
+  const average = (values) => values.reduce((sum, value) => sum + value, 0) / values.length;
+  const recentVolume = candles.slice(-21, -1).map((candle) => candle.volume);
+  const volumeAverage = recentVolume.length === 20 && recentVolume.every(Number.isFinite)
+    ? average(recentVolume) : null;
+  const yearStart = new Date(`${latest.date}T00:00:00Z`);
+  yearStart.setUTCDate(yearStart.getUTCDate() - 364);
+  const cutoff = yearStart.toISOString().slice(0, 10);
+  const year = candles[0].date <= cutoff ? candles.filter((row) => row.date >= cutoff) : [];
+  return {
+    symbol, date: latest.date, close: latest.close,
+    sma200: candles.length >= 200 ? average(candles.slice(-200).map((row) => row.close)) : null,
+    high52: year.length ? Math.max(...year.map((row) => row.high)) : null,
+    low52: year.length ? Math.min(...year.map((row) => row.low)) : null,
+    relativeVolume: volumeAverage > 0 && Number.isFinite(latest.volume) ? latest.volume / volumeAverage : null
+  };
+}
+
+app.get("/api/technical-screen", async (req, res) => {
+  const symbols = [...new Set(String(req.query.symbols || "").toUpperCase().split(",")
+    .map((symbol) => symbol.trim()).filter(Boolean))];
+  if (!symbols.length || symbols.length > 16 || !symbols.every(isTechnicalTicker)) {
+    return res.status(400).json({ error: "Choose up to 16 valid stock symbols." });
+  }
+  const results = [];
+  for (let index = 0; index < symbols.length; index += 4) {
+    const batch = await Promise.all(symbols.slice(index, index + 4).map(async (symbol) =>
+      dailyTechnicalMetrics(symbol, await loadTechnicalCandles(symbol, "daily"))
+    ));
+    results.push(...batch.filter(Boolean));
+  }
+  return res.json({ results, requested: symbols.length });
+});
+
+app.get("/api/technical-candles/:ticker", async (req, res) => {
+  const symbol = req.params.ticker.trim().toUpperCase();
+  const interval = req.query.interval || "daily";
+  if (!isTechnicalTicker(symbol) || !["daily", "5min"].includes(interval)) {
+    return res.status(400).json({ error: "Enter a valid stock ticker and chart interval." });
+  }
+  const candles = await loadTechnicalCandles(symbol, interval);
+  if (!candles.length) return res.status(503).json({ error: "Candle history is unavailable for this ticker." });
+  return res.json({
+    symbol, interval, candles,
+    metrics: interval === "daily" ? dailyTechnicalMetrics(symbol, candles) : null
+  });
+});
+
 app.get("/api/congressional-trades", async (req, res) => {
   const symbol = String(req.query.symbol || "").trim().toUpperCase();
   if (symbol && !/^[A-Z0-9][A-Z0-9.-]{0,11}$/.test(symbol)) {

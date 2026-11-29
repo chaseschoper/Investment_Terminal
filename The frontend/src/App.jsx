@@ -22,6 +22,7 @@ import {
 import { createPortal } from "react-dom";
 import PerformanceLab from "./PerformanceLab";
 import CongressionalTrades from "./CongressionalTrades";
+import { Technicals, TechnicalPresets } from "./Technicals";
 import { ResearchLab } from "./ResearchLabs";
 const formatMoney = (value) => {
 
@@ -1066,6 +1067,13 @@ const renderOverviewGuideIcon = (icon) => {
 
 const HOME_FEATURES = [
   {
+    id: "technicals",
+    icon: "market",
+    label: "Stock Technicals",
+    title: "Read price, volume, and momentum",
+    text: "Explore candlesticks, moving averages, Bollinger Bands, RSI, and MACD."
+  },
+  {
     id: "congressional-trades",
     icon: "market",
     label: "Congressional Trades",
@@ -1372,7 +1380,8 @@ const HOME_FOOTER_GROUPS = [
       ["performance-lab", "Performance Lab"],
       ["dividend-lab", "Dividend Lab"],
       ["earnings-lab", "Earnings Lab"],
-      ["congressional-trades", "Congressional Trades"]
+      ["congressional-trades", "Congressional Trades"],
+      ["technicals", "Stock Technicals"]
     ]
   },
   {
@@ -5454,6 +5463,7 @@ const [hasMeaningfulSavedLists, setHasMeaningfulSavedLists] =
 
   const [stockChartRange, setStockChartRange] =
     useState("1D");
+  const [technicalTicker, setTechnicalTicker] = useState("NVDA");
 
   const [financialChartMode, setFinancialChartMode] =
     useState("annual");
@@ -12868,6 +12878,11 @@ const openPage = (page) => {
 const activeHolidayDecoration = HOLIDAY_PAGE_DECORATIONS[activePage]
   || HOLIDAY_PAGE_DECORATIONS.home;
 
+const openStockTechnicals = (symbol) => {
+  setTechnicalTicker(symbol);
+  openPage("technicals");
+};
+
 
 return (
 
@@ -13016,6 +13031,7 @@ return (
       {[
         ["home", "Home"],
         ["overview", "Stock Overview"],
+        ["technicals", "Stock Technicals"],
         ["financial-statements", "Financial Statements"],
         ["fundamental-charts", "Fundamental Charts"],
         ["projections", "Projections"],
@@ -14140,6 +14156,9 @@ return (
             </button>
           </div>
         </form>
+
+        <TechnicalPresets apiUrl={API_URL} results={screenerResults}
+          loading={isScreenerLoading} onOpen={openStockTechnicals} />
 
         <div className="screener-results-panel">
           <div className="screener-results-heading">
@@ -15503,6 +15522,7 @@ return (
     </div>
 
     <div className="stock-chart-range-tabs">
+      <button type="button" onClick={() => openStockTechnicals(ticker)}>Open Technicals</button>
       {STOCK_CHART_RANGES.map((range) => (
         <button
           key={range}
@@ -17258,6 +17278,7 @@ return (
 {activePage === "comparison" && comparisonSection}
 {activePage === "performance-lab" && <PerformanceLab apiUrl={API_URL} />}
 {activePage === "congressional-trades" && <CongressionalTrades apiUrl={API_URL} />}
+{activePage === "technicals" && <Technicals key={technicalTicker} apiUrl={API_URL} initialTicker={technicalTicker} />}
 {activePage === "dividend-lab" && <ResearchLab key="dividend" kind="dividend" apiUrl={API_URL} />}
 {activePage === "earnings-lab" && <ResearchLab key="earnings" kind="earnings" apiUrl={API_URL} />}
 
