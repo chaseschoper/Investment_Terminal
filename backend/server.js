@@ -16246,8 +16246,16 @@ app.get("/api/market-indices", async (req, res) => {
 const isTechnicalTicker = (symbol) =>
   /^[A-Z0-9][A-Z0-9.-]{0,11}$/.test(symbol) && !isBlockedStockOnlySymbol(symbol);
 
+const TECHNICAL_INTRADAY = new Map([
+  ["5min", { minutes: 5, days: 14 }],
+  ["15min", { minutes: 15, days: 35 }],
+  ["30min", { minutes: 30, days: 60 }],
+  ["1hour", { minutes: 60, days: 100 }],
+  ["4hour", { minutes: 240, days: 200 }]
+]);
+
 async function loadTechnicalCandles(symbol, interval) {
-  const intraday = interval === "5min";
+  const intraday = TECHNICAL_INTRADAY.get(interval);
   const now = new Date();
   const today = getNewYorkDateKey(now);
   const { hour, minute } = getNewYorkClockParts(now);
@@ -16256,9 +16264,9 @@ async function loadTechnicalCandles(symbol, interval) {
   if (beforeClose) end.setUTCDate(end.getUTCDate() - 1);
   const to = end.toISOString().slice(0, 10);
   const start = new Date(end);
-  start.setUTCDate(start.getUTCDate() - (intraday ? 14 : 760));
+  start.setUTCDate(start.getUTCDate() - (intraday?.days ?? 1800));
   const from = start.toISOString().slice(0, 10);
-  const path = intraday ? "historical-chart/5min" : "historical-price-eod/full";
+  const path = intraday ? `historical-chart/${interval}` : "historical-price-eod/full";
   const rows = await getFmpFastData(
     `technicals:${interval}:${symbol}${beforeClose ? ":before-close" : ""}`,
     `https://financialmodelingprep.com/stable/${path}`,
@@ -16266,7 +16274,7 @@ async function loadTechnicalCandles(symbol, interval) {
       ttlMs: intraday ? 60 * 1000 : 30 * 60 * 1000 }
   );
   // Leave one extra minute for the raw intraday response's cache lifetime.
-  const latestCompleteMinute = hour * 60 + minute - 6;
+  const nowMinutes = hour * 60 + minute;
   const byDate = new Map();
   for (const row of Array.isArray(rows) ? rows : []) {
     const date = String(row?.date || "").replace("T", " ").slice(0, intraday ? 16 : 10);
@@ -16275,7 +16283,9 @@ async function loadTechnicalCandles(symbol, interval) {
     if (intraday) {
       const time = date.slice(11);
       if (!/^\d{2}:\d{2}$/.test(time) || time < "09:30" || time >= "16:00") continue;
-      if (session === to && Number(time.slice(0, 2)) * 60 + Number(time.slice(3)) > latestCompleteMinute) continue;
+      const barStart = Number(time.slice(0, 2)) * 60 + Number(time.slice(3));
+      const barEnd = Math.min(barStart + intraday.minutes, 16 * 60);
+      if (session === to && nowMinutes < barEnd + 1) continue;
     }
     const { open, high, low, close, volume } = row;
     if (![open, high, low, close].every((value) => Number.isFinite(value) && value > 0) ||
@@ -16324,7 +16334,7 @@ app.get("/api/technical-screen", async (req, res) => {
 app.get("/api/technical-candles/:ticker", async (req, res) => {
   const symbol = req.params.ticker.trim().toUpperCase();
   const interval = req.query.interval || "daily";
-  if (!isTechnicalTicker(symbol) || !["daily", "5min"].includes(interval)) {
+  if (!isTechnicalTicker(symbol) || (interval !== "daily" && !TECHNICAL_INTRADAY.has(interval))) {
     return res.status(400).json({ error: "Enter a valid stock ticker and chart interval." });
   }
   const candles = await loadTechnicalCandles(symbol, interval);

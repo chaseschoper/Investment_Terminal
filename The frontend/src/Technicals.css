@@ -1,12 +1,58 @@
 .technicals .technicals-search { align-items: end; flex-wrap: wrap; }
 .technicals-search input { height: 46px; }
 .technicals-search p { width: 100%; color: #f5cf93; }
-.technicals-toolbar h3 { margin-right: auto; }
-.technicals-indicator-buttons { justify-content: flex-start; }
-.technicals-indicator-buttons button[aria-pressed="true"] {
-  border-color: var(--indicator-color, #42cbb3);
+.technicals-workspace { min-width: 0; }
+.technicals-workspace .technicals-toolbar { align-items: flex-end; }
+.technicals-toolbar h3 { margin-right: auto; align-self: center; }
+.technicals-toolbar h3 small { font-size: .78rem; margin-left: 10px; font-variant-numeric: tabular-nums; }
+.technicals-actions, .technicals-anchor { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; }
+.technicals .technicals-actions button { min-height: 38px; }
+.technicals .technicals-picker-body button, .technicals .technicals-risk button,
+.technicals .technicals-actions button:not(.performance-toolbar button) {
+  background: #0a1420; border: 1px solid #334b62; color: #f4f8ff; border-radius: 8px;
+  padding: 7px 10px; font: inherit; font-size: .84rem; cursor: pointer;
 }
-.technicals-price-chart { height: clamp(300px, 41vw, 570px); }
+.technicals .technicals-actions[role="group"] { flex-wrap: wrap; }
+.technicals .technicals-actions button:disabled, .technicals .technicals-draw-toolbar button:disabled { opacity: .42; cursor: default; }
+.technicals .technicals-ranges, .technicals .technicals-draw-toolbar { justify-content: flex-start; gap: 6px; margin-bottom: 10px; }
+.technicals .technicals-history { margin: 12px 0 0; }
+.technicals :is(.technicals-toolbar, .technicals-anchor, .technicals-risk, .technicals-picker-body) .screener-filter { min-width: 0; }
+.technicals :is(.technicals-toolbar, .technicals-anchor, .technicals-risk, .technicals-picker-body) .screener-filter :is(select, input) {
+  width: 100%; min-height: 38px; color: #e6f1ff; background: #0b1724; border: 1px solid #37516b;
+  border-radius: 7px; padding: 6px 10px; font: inherit;
+}
+.technicals-indicator-picker { background: #0c1724; border: 1px solid #2a4158; border-radius: 8px; margin-bottom: 12px; }
+.technicals :is(.technicals-indicator-picker, .technicals-risk) > summary { cursor: pointer; color: #deebfb; font-weight: 700; }
+.technicals-indicator-picker > summary { padding: 10px 12px; }
+.technicals-picker-body { padding: 0 12px 12px; display: grid; gap: 12px; }
+.technicals-picker-body fieldset {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 235px), 1fr)); gap: 8px;
+  min-width: 0; margin: 0; border: 1px solid #263a4e; border-radius: 8px;
+}
+.technicals-picker-body legend { color: #9eb5ce; font-size: .82rem; }
+.technicals-picker-body fieldset label { display: flex; align-items: start; padding: 8px; gap: 9px; font-size: .85rem; cursor: pointer; }
+.technicals-picker-body fieldset input { margin-top: 3px; accent-color: #36d6a5; }
+.technicals-picker-body fieldset input:disabled + span { opacity: .55; }
+.technicals-picker-body small { display: block; margin-top: 3px; color: #a8b8ca; line-height: 1.4; }
+.technicals-price-chart { height: clamp(310px, 44vw, 640px); }
+.technicals-drawing { cursor: crosshair; }
+.technicals-legend { margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 14px; list-style: none; color: #a8b8ca; font-size: .78rem; }
+.technicals-legend li { display: flex; align-items: center; gap: 5px; }
+.technicals-legend li span { width: 10px; height: 3px; border-radius: 2px; }
+.technicals-anchor { align-items: center; margin-bottom: 6px; }
+.technicals .technicals-measure { color: #7ce4ee; margin: 6px 0 0; }
+.technicals-portal { position: fixed; z-index: 10000; inset: 0; padding: 0; }
+.technicals-focus { height: 100%; box-sizing: border-box; overflow: auto; margin: 0; border-radius: 0; background: #0c1622; }
+.technicals-focus .technicals-price-chart { height: max(310px, 60dvh); }
+.technicals-risk-fields {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: 12px; margin: 14px 0 10px;
+}
+@media (max-width: 560px) {
+  .technicals-workspace .technicals-toolbar { align-items: stretch; }
+  .technicals-toolbar h3 { flex-basis: 100%; }
+  .technicals-picker-body { gap: 8px; }
+  .technicals .technicals-history { align-items: flex-start; }
+}
 .technicals-indicator { border-top: 1px solid #263a4e; margin-top: 8px; padding-top: 12px; }
 .technicals-indicator h4 { margin: 0 0 6px; }
 .technicals-indicator-chart { height: 126px; }

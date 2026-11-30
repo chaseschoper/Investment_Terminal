@@ -1,8 +1,10 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import {
-  Bar, CartesianGrid, ComposedChart, Line, ReferenceLine, ResponsiveContainer,
+  Area, Bar, CartesianGrid, ComposedChart, Line, ReferenceLine, ResponsiveContainer,
   Tooltip, XAxis, YAxis
 } from "recharts";
+import { aggregateCandles, extraStudies, PANELS, PRICE_STUDIES } from "./TechnicalStudies.js";
 import "./PerformanceLab.css";
 import "./Technicals.css";
 
@@ -10,10 +12,24 @@ const MA = [
   { key: "sma20", label: "SMA 20", color: "#67e8f9" },
   { key: "sma50", label: "SMA 50", color: "#f5bf70" },
   { key: "sma200", label: "SMA 200", color: "#bd9cff" },
-  { key: "ema20", label: "EMA 20", color: "#fb97a9" }
+  { key: "ema9", label: "EMA 9", color: "#78daa1" },
+  { key: "ema20", label: "EMA 20", color: "#fb97a9" },
+  { key: "ema50", label: "EMA 50", color: "#90aaff" }
 ];
-const DAILY_RANGES = [["1M", 22], ["3M", 66], ["6M", 132], ["1Y", 252]];
-const SESSION_RANGES = [["1 session", 1], ["5 sessions", 5]];
+const INTERVALS = [
+  ["daily", "Daily"], ["weekly", "Weekly"], ["monthly", "Monthly"],
+  ["5min", "5 minutes"], ["15min", "15 minutes"], ["30min", "30 minutes"],
+  ["1hour", "1 hour"], ["4hour", "4 hours"]
+];
+const DAILY_RANGES = ["1M", "3M", "6M", "YTD", "1Y", "3Y", "All"];
+const SESSION_RANGES = ["1 session", "5 sessions", "10 sessions", "All"];
+const DRAW_TOOLS = [["level", "Price level"], ["trend", "Trendline"], ["fib", "Fibonacci"], ["measure", "Measure"]];
+const DEFAULT_STUDIES = ["sma50", "sma200", "volume"];
+const STUDY_PRESETS = [
+  ["Trend", DEFAULT_STUDIES],
+  ["Momentum", ["ema9", "ema20", "volume", "rsi", "macd"]],
+  ["Volatility", ["bands", "atr", "volume"]]
+];
 const UP = "#36d6a5";
 const DOWN = "#f07f94";
 const number = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2, minimumFractionDigits: 2 });
@@ -42,13 +58,16 @@ function exponentialAverage(values, period) {
 
 function indicatorRows(candles) {
   const closes = candles.map(({ close }) => close);
+  const ema9 = exponentialAverage(closes, 9);
   const ema20 = exponentialAverage(closes, 20);
+  const ema50 = exponentialAverage(closes, 50);
   const fast = exponentialAverage(closes, 12);
   const slow = exponentialAverage(closes, 26);
   const macd = slow.map((value, index) => value === null ? null : fast[index] - value);
   const signal = exponentialAverage(macd, 9);
   let averageGain = 0;
   let averageLoss = 0;
+  let previousHeikin = null;
 
   return candles.map((candle, i) => {
     const average = (period) => i + 1 >= period ? mean(closes.slice(i + 1 - period, i + 1)) : null;
@@ -66,9 +85,19 @@ function indicatorRows(candles) {
       ? (averageGain === 0 ? 50 : 100)
       : 100 - 100 / (1 + averageGain / averageLoss);
 
+    const heikinClose = (candle.open + candle.high + candle.low + candle.close) / 4;
+    const heikinOpen = previousHeikin
+      ? (previousHeikin.open + previousHeikin.close) / 2
+      : (candle.open + candle.close) / 2;
+    const heikin = {
+      open: heikinOpen, close: heikinClose,
+      high: Math.max(candle.high, heikinOpen, heikinClose),
+      low: Math.min(candle.low, heikinOpen, heikinClose)
+    };
+    previousHeikin = heikin;
     return {
-      ...candle, wick: [candle.low, candle.high],
-      sma20, sma50: average(50), sma200: average(200), ema20: ema20[i],
+      ...candle, wick: [candle.low, candle.high], heikin, heikinWick: [heikin.low, heikin.high],
+      sma20, sma50: average(50), sma200: average(200), ema9: ema9[i], ema20: ema20[i], ema50: ema50[i],
       upper: width === null ? null : sma20 + width,
       lower: width === null ? null : sma20 - width,
       rsi, macd: macd[i], signal: signal[i],
@@ -77,15 +106,17 @@ function indicatorRows(candles) {
   });
 }
 
-function Candlestick({ x, y, width, height, payload }) {
+function candleShape({ x, y, width, height, payload }, style) {
   if (!payload || ![x, y, width, height].every(Number.isFinite)) return null;
-  const { low, high, open, close } = payload;
+  const { low, high, open, close } = style === "heikin" ? payload.heikin : payload;
   const top = Math.min(y, y + height);
   const bottom = Math.max(y, y + height);
   const center = x + width / 2;
   const position = (price) => high === low ? top : top + (high - price) / (high - low) * (bottom - top);
   const color = close >= open ? UP : DOWN;
   const bodyWidth = Math.max(1, Math.min(width * 0.8, 11));
+  if (style === "ohlc") return <path fill="none" stroke={color} strokeWidth={1.25}
+    d={`M${center},${top}V${bottom} M${center - bodyWidth / 2},${position(open)}H${center} M${center},${position(close)}h${bodyWidth / 2}`} />;
   return (
     <g>
       <line x1={center} x2={center} y1={top} y2={bottom} stroke={color} />
@@ -95,15 +126,16 @@ function Candlestick({ x, y, width, height, payload }) {
   );
 }
 
-function PriceTooltip({ active, payload, overlays, bands }) {
+function PriceTooltip({ active, payload, averages, studyLines, style }) {
   const row = payload?.[0]?.payload;
   if (!active || !row) return null;
   return <div className="technicals-tooltip">
     <strong>{row.date}{row.date.includes(" ") ? " ET" : ""}</strong>
     <dl>
       {[["Open", row.open], ["High", row.high], ["Low", row.low], ["Close", row.close],
-        ...MA.filter(({ key }) => overlays.includes(key)).map(({ key, label }) => [label, row[key]]),
-        ...(bands ? [["Upper band", row.upper], ["Lower band", row.lower]] : [])
+        ...(style === "heikin" ? [["Heikin-Ashi open", row.heikin.open], ["Heikin-Ashi close", row.heikin.close]] : []),
+        ...averages.map(({ key, label }) => [label, row[key]]),
+        ...studyLines.map(([key, , label]) => [label, row[key]])
       ].map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{usd(value)}</dd></div>)}
       <div><dt>Volume</dt><dd>{Number.isFinite(row.volume) ? compact.format(row.volume) : "—"}</dd></div>
     </dl>
@@ -126,10 +158,35 @@ function registerTimeout(milliseconds) {
   }};
 }
 
-function chartDates(rows, interval, range) {
-  if (interval === "daily") return rows.slice(-range);
-  const sessions = [...new Set(rows.map(({ date }) => date.slice(0, 10)))].slice(-range);
-  return rows.filter(({ date }) => date.slice(0, 10) >= sessions[0]);
+function chartDates(rows, intraday, range) {
+  if (range === "All" || !rows.length) return rows;
+  if (intraday) {
+    const sessions = [...new Set(rows.map(({ date }) => date.slice(0, 10)))];
+    const first = sessions.at(-Math.min(parseInt(range, 10), sessions.length));
+    return rows.filter(({ date }) => date.slice(0, 10) >= first);
+  }
+  const cutoff = new Date(rows.at(-1).date + "T00:00:00Z");
+  if (range === "YTD") {
+    cutoff.setUTCMonth(0, 1);
+  } else {
+    const months = parseInt(range, 10) * (range.endsWith("Y") ? 12 : 1);
+    const day = cutoff.getUTCDate();
+    cutoff.setUTCMonth(cutoff.getUTCMonth() - months + 1, 0);
+    cutoff.setUTCDate(Math.min(day, cutoff.getUTCDate()));
+  }
+  const first = cutoff.toISOString().slice(0, 10);
+  return rows.filter(({ date }) => date >= first);
+}
+
+function exportCandles(rows, symbol, interval) {
+  const fields = ["date", "open", "high", "low", "close", "volume"];
+  const csv = [fields.join(","), ...rows.map((row) => fields.map((key) => row[key]).join(","))].join("\n");
+  const url = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `${symbol}-${interval}.csv`;
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 function previousSession(rows) {
@@ -144,129 +201,295 @@ function previousSession(rows) {
   ];
 }
 
-function PriceChart({ rows, intraday, overlays, bands, levels }) {
-  const activeAverages = MA.filter(({ key }) => overlays.includes(key));
+function PriceChart({ rows, intraday, averages, studyLines, levels, marks, pending, onPick, style, logScale }) {
+  const gradientId = useId();
   const visiblePrices = rows.flatMap((row) => [
-    row.low, row.high, ...activeAverages.map(({ key }) => row[key]),
-    ...(bands ? [row.upper, row.lower] : [])
+    row.low, row.high, ...(style === "heikin" ? row.heikinWick : []), ...averages.map(({ key }) => row[key]),
+    ...studyLines.map(([key]) => row[key])
   ]).filter(Number.isFinite);
   const min = Math.min(...visiblePrices);
   const max = Math.max(...visiblePrices);
   const padding = Math.max((max - min) * 0.08, min * 0.003);
+  const domain = [logScale ? Math.max(min * 0.5, min - padding) : min - padding, max + padding];
+  const visibleDates = new Set(rows.map(({ date }) => date));
+  const horizontal = [...levels];
+  for (const mark of marks) {
+    if (mark.kind === "level") horizontal.push([usd(mark.from.close), mark.from.close, "#f5bf70"]);
+    if (mark.kind === "fib") {
+      for (const ratio of [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1]) {
+        horizontal.push([`${ratio * 100}% Fib`, mark.to.close + (mark.from.close - mark.to.close) * ratio, "#a696ed"]);
+      }
+    }
+  }
   return (
-    <div className="technicals-price-chart" aria-label="Candlestick chart">
+    <div className={`technicals-price-chart${onPick ? " technicals-drawing" : ""}`} aria-label="Stock price chart">
       <ResponsiveContainer width="100%" height="100%">
         <ComposedChart data={rows} syncId="technicals" syncMethod="value"
+          onClick={onPick ? (state) => onPick(state?.activeLabel) : undefined}
           margin={{ top: 12, right: 12, bottom: 4, left: 2 }}>
+          <defs>
+            <linearGradient id={gradientId} x1="0" x2="0" y1="0" y2="1">
+              <stop offset="0%" stopColor={UP} stopOpacity={0.36} />
+              <stop offset="100%" stopColor={UP} stopOpacity={0.02} />
+            </linearGradient>
+          </defs>
           <CartesianGrid vertical={false} stroke="#263849" strokeDasharray="4 5" />
-          <XAxis dataKey="date" minTickGap={28} tickFormatter={(date) => intraday ? date.slice(5) : date.slice(5, 10)} />
-          <YAxis width={80} tickFormatter={usd} domain={[min - padding, max + padding]} allowDataOverflow />
-          <Tooltip content={<PriceTooltip overlays={overlays} bands={bands} />} />
-          <Bar name="Price candle" dataKey="wick" shape={Candlestick} isAnimationActive={false} />
-          {activeAverages.map(({ key, label, color }) =>
-            <Line key={key} dataKey={key} name={label} stroke={color} dot={false} strokeWidth={1.6} isAnimationActive={false} />
-          )}
-          {bands && ["upper", "lower"].map((key) =>
-            <Line key={key} dataKey={key} stroke="#6e9dde" strokeDasharray="4 3" dot={false} isAnimationActive={false} />
-          )}
-          {levels.filter(([, value]) => value >= min - padding && value <= max + padding)
-            .map(([label, value, color]) => (
-              <ReferenceLine key={label} y={value} stroke={color} strokeDasharray="5 4"
+          <XAxis dataKey="date" scale="band" minTickGap={28}
+            tickFormatter={(date) => intraday ? date.slice(5) : date} />
+          <YAxis width={73} tickFormatter={usd} domain={domain} scale={logScale ? "log" : "linear"} allowDataOverflow />
+          <Tooltip content={<PriceTooltip averages={averages} studyLines={studyLines} style={style} />} />
+          {["candles", "ohlc", "heikin"].includes(style) && <Bar name="Price candle"
+            dataKey={style === "heikin" ? "heikinWick" : "wick"} shape={(props) => candleShape(props, style)} isAnimationActive={false} />}
+          {style === "line" && <Line name="Close" dataKey="close" stroke={UP} dot={false} strokeWidth={2} isAnimationActive={false} />}
+          {style === "area" && <Area name="Close" dataKey="close" baseValue={domain[0]}
+            stroke={UP} fill={`url(#${gradientId})`} strokeWidth={2} isAnimationActive={false} />}
+          {averages.map(({ key, label, color }) =>
+            <Line key={key} dataKey={key} name={label} stroke={color} dot={false} strokeWidth={1.6} isAnimationActive={false} />)}
+          {studyLines.map(([key, color, label]) =>
+            <Line key={key} dataKey={key} name={label} stroke={color} strokeDasharray="4 3" dot={false} isAnimationActive={false} />)}
+          {horizontal.filter(([, value]) => value >= domain[0] && value <= domain[1])
+            .map(([label, value, color], i) => (
+              <ReferenceLine key={`${label}-${i}`} y={value} stroke={color} strokeDasharray="5 4"
                 label={{ value: label, position: "insideTopLeft", fill: color, fontSize: 11 }} />
             ))}
+          {marks.filter(({ kind, from, to }) =>
+            ["trend", "measure"].includes(kind) && visibleDates.has(from.date) && visibleDates.has(to.date))
+            .map(({ kind, from, to }, i) => <ReferenceLine key={i} stroke={kind === "measure" ? "#67e8f9" : "#f5bf70"}
+              strokeWidth={2} segment={[{ x: from.date, y: from.close }, { x: to.date, y: to.close }]} />)}
+          {pending && visibleDates.has(pending.date) && <ReferenceLine x={pending.date} stroke="#67e8f9" strokeDasharray="4 3" />}
         </ComposedChart>
       </ResponsiveContainer>
     </div>
   );
 }
 
-function IndicatorChart({ rows, kind }) {
-  const isVolume = kind === "volume";
-  const isRsi = kind === "rsi";
-  const label = isVolume ? "Volume" : isRsi ? "RSI (14)" : "MACD (12, 26, 9)";
-  const format = isVolume ? (value) => compact.format(value) : decimal;
+function IndicatorChart({ rows, panel, onPick }) {
+  const { label, bar, zero, lines = [], domain, levels = [] } = panel;
+  const format = zero || panel.compact ? (value) => compact.format(value) : decimal;
+  const hasValues = rows.some((row) => [bar, ...lines.map(([key]) => key)].some((key) => Number.isFinite(row[key])));
   return (
     <section className="technicals-indicator">
       <h4>{label}</h4>
-      <div className="technicals-indicator-chart">
+      {hasValues ? <div className="technicals-indicator-chart">
         <ResponsiveContainer width="100%" height="100%">
           <ComposedChart data={rows} syncId="technicals" syncMethod="value"
+            onClick={onPick ? (state) => onPick(state?.activeLabel) : undefined}
             margin={{ top: 6, right: 12, left: 2, bottom: 0 }}>
             <CartesianGrid vertical={false} stroke="#263849" strokeDasharray="4 5" />
-            <XAxis dataKey="date" hide />
-            <YAxis width={80} domain={isRsi ? [0, 100] : ["auto", "auto"]} tickFormatter={format} />
+            <XAxis dataKey="date" scale="band" hide />
+            <YAxis width={73} domain={domain || [zero ? 0 : "auto", "auto"]} tickFormatter={format} />
             <Tooltip formatter={(value) => format(value)}
               contentStyle={{ background: "#101c29", border: "1px solid #334b62" }} />
-            {isVolume && <Bar dataKey="volume" name="Volume" fill="#4b87c1" isAnimationActive={false} />}
-            {isRsi && <>
-              <ReferenceLine y={30} stroke="#6980a1" strokeDasharray="4 4" />
-              <ReferenceLine y={70} stroke="#6980a1" strokeDasharray="4 4" />
-              <Line dataKey="rsi" name="RSI" stroke="#bfa3ff" dot={false} isAnimationActive={false} />
-            </>}
-            {!isVolume && !isRsi && <>
-              <ReferenceLine y={0} stroke="#6980a1" />
-              <Bar dataKey="histogram" name="Histogram" fill="#527ea7" isAnimationActive={false} />
-              <Line dataKey="macd" name="MACD" stroke="#67e8f9" dot={false} isAnimationActive={false} />
-              <Line dataKey="signal" name="Signal" stroke="#f5bf70" dot={false} isAnimationActive={false} />
-            </>}
+            {levels.map((level) =>
+              <ReferenceLine key={level} y={level} stroke="#6980a1" strokeDasharray="4 4" ifOverflow="extendDomain" />)}
+            {bar && <Bar dataKey={bar} name={zero ? label : "Histogram"} fill="#4b87c1" isAnimationActive={false} />}
+            {lines.map(([key, name, color]) =>
+              <Line key={key} dataKey={key} name={name} stroke={color} dot={false} isAnimationActive={false} />)}
           </ComposedChart>
         </ResponsiveContainer>
-      </div>
+      </div> : <p>More bars are needed for this indicator.</p>}
     </section>
   );
 }
 
+function IndicatorPicker({ selected, intraday, onToggle, onPreset }) {
+  const [search, setSearch] = useState("");
+  const groups = [
+    ["Moving averages", MA],
+    ["Price overlays", PRICE_STUDIES],
+    ["Indicator panels", PANELS]
+  ];
+  const term = search.trim().toLowerCase();
+  const filtered = groups.map(([label, items]) => [label, items.filter((item) =>
+    (item.label + " " + (item.detail || "")).toLowerCase().includes(term))]);
+  return <details className="technicals-indicator-picker">
+    <summary>Indicators ({selected.length})</summary>
+    <div className="technicals-picker-body">
+      <label className="screener-filter"><span>Find an indicator</span>
+        <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="RSI, volume, moving average…" />
+      </label>
+      <div className="technicals-actions" role="group" aria-label="Indicator presets">
+        {STUDY_PRESETS.map(([label, keys]) =>
+          <button type="button" key={label} onClick={() => onPreset(keys)}>{label} preset</button>)}
+        <button type="button" onClick={() => onPreset([])}>Clear indicators</button>
+      </div>
+      {filtered.every(([, items]) => items.length === 0) && <p>No matching indicators.</p>}
+      {filtered.map(([label, items]) => items.length > 0 && <fieldset key={label}>
+        <legend>{label}</legend>
+        {items.map(({ key, label: name, detail, intraday: intradayOnly }) => <label key={key}>
+          <input type="checkbox" checked={selected.includes(key)} disabled={intradayOnly && !intraday}
+            onChange={() => onToggle(key)} />
+          <span><strong>{name}</strong>{detail && <small>{detail}</small>}</span>
+        </label>)}
+      </fieldset>)}
+    </div>
+  </details>;
+}
+
+function RiskPlanner({ symbol, last }) {
+  const [values, setValues] = useState({ entry: "", stop: "", target: "", budget: "" });
+  const { entry, stop, target, budget } = Object.fromEntries(
+    Object.entries(values).map(([key, value]) => [key, Number(value)]));
+  const valid = entry > 0 && stop > 0 && target > 0 && (stop - entry) * (target - entry) < 0;
+  const risk = Math.abs(entry - stop);
+  const reward = Math.abs(target - entry);
+  const size = valid && budget > 0 ? Math.floor(budget / risk) : null;
+  return <details className="performance-panel technicals-risk">
+    <summary>Risk &amp; reward calculator</summary>
+    <div className="technicals-risk-fields">
+      {[["entry", "Entry price"], ["stop", "Stop price"], ["target", "Target price"], ["budget", "Risk budget (USD)"]]
+        .map(([key, label]) => <label key={key} className="screener-filter"><span>{label}</span>
+          <input type="number" min="0" step="any" inputMode="decimal" value={values[key]}
+            onChange={(event) => setValues((old) => ({ ...old, [key]: event.target.value }))} />
+        </label>)}
+    </div>
+    <div className="technicals-actions">
+      <button type="button" onClick={() => setValues((old) => ({ ...old, entry: String(last.close) }))}>
+        Use {symbol} chart close
+      </button>
+    </div>
+    {valid ? <dl className="technicals-snapshot">
+      <div><dt>Risk per share</dt><dd>{usd(risk)}</dd></div>
+      <div><dt>Reward per share</dt><dd>{usd(reward)}</dd></div>
+      <div><dt>Reward / risk</dt><dd>{decimal(reward / risk)}×</dd></div>
+      {size !== null && <div><dt>Whole shares within budget</dt><dd>{size.toLocaleString("en-US")}</dd></div>}
+    </dl> : <p>Enter a stop and target on opposite sides of the entry price.</p>}
+  </details>;
+}
+
+function ChartWorkspace({ focus, children }) {
+  const workspace = <section className={`performance-panel technicals-workspace${focus ? " technicals-focus" : ""}`}
+    aria-label="Chart workspace">{children}</section>;
+  return focus ? createPortal(<div className="performance-lab technicals technicals-portal">{workspace}</div>, document.body) : workspace;
+}
+
 export function Technicals({ apiUrl, initialTicker }) {
   const [input, setInput] = useState(initialTicker || "NVDA");
-  const [query, setQuery] = useState(() => ({ symbol: initialTicker || "NVDA", interval: "daily" }));
-  const [range, setRange] = useState(66);
-  const [overlays, setOverlays] = useState(["sma50", "sma200"]);
-  const [bands, setBands] = useState(false);
-  const [showRsi, setShowRsi] = useState(false);
-  const [showMacd, setShowMacd] = useState(false);
+  const [symbol, setSymbol] = useState(initialTicker || "NVDA");
+  const [interval, setInterval] = useState("daily");
+  const [range, setRange] = useState("3M");
+  const [style, setStyle] = useState("candles");
+  const [logScale, setLogScale] = useState(false);
+  const [selected, setSelected] = useState(DEFAULT_STUDIES);
+  const [showLevels, setShowLevels] = useState(true);
   const [result, setResult] = useState(null);
+  const [refresh, setRefresh] = useState(0);
   const [validation, setValidation] = useState("");
-  const intraday = query.interval === "5min";
+  const [focus, setFocus] = useState(false);
+  const [replay, setReplay] = useState(null);
+  const [playing, setPlaying] = useState(false);
+
+  const [page, setPage] = useState(0);
+  const [tool, setTool] = useState(null);
+  const [pending, setPending] = useState(null);
+  const [marks, setMarks] = useState([]);
+  const aggregate = interval === "weekly" || interval === "monthly";
+  const sourceInterval = aggregate ? "daily" : interval;
+  const intraday = sourceInterval !== "daily";
+  const requestKey = `${apiUrl}:${symbol}:${sourceInterval}:${refresh}`;
 
   useEffect(() => {
     const request = registerTimeout(8500);
     let active = true;
-    const url = `${apiUrl}/api/technical-candles/${encodeURIComponent(query.symbol)}?interval=${query.interval}`;
+    const url = `${apiUrl}/api/technical-candles/${encodeURIComponent(symbol)}?interval=${sourceInterval}`;
     getJson(url, request.signal)
-      .then((data) => { if (active) setResult({ query, data }); })
+      .then((data) => { if (active) setResult({ key: requestKey, data }); })
       .catch((error) => {
-        if (active) setResult({ query, error: error.name === "AbortError" ? "Chart request timed out. Try again." : error.message });
+        if (active) setResult({ key: requestKey, error: error.name === "AbortError" ? "Chart request timed out. Try again." : error.message });
       }).finally(request.stop);
     return () => { active = false; request.cancel(); };
-  }, [apiUrl, query]);
+  }, [apiUrl, symbol, sourceInterval, requestKey]);
 
-  const current = result?.query === query ? result : null;
+  useEffect(() => {
+    const exit = (event) => {
+      if (event.key === "Escape") {
+        setFocus(false);
+        setTool(null);
+        setPending(null);
+      }
+    };
+    window.addEventListener("keydown", exit);
+    return () => window.removeEventListener("keydown", exit);
+  }, []);
+
+  const current = result?.key === requestKey ? result : null;
   const candles = current?.data?.candles;
-  const allRows = useMemo(() => indicatorRows(candles || []), [candles]);
-  const rows = chartDates(allRows, query.interval, range);
+  const allRows = useMemo(() => extraStudies(indicatorRows(aggregateCandles(candles || [], interval))), [candles, interval]);
+  useEffect(() => {
+    if (!playing || replay === null || replay >= allRows.length) return;
+    const timer = window.setTimeout(() => {
+      setReplay(replay + 1);
+      if (replay + 1 === allRows.length) setPlaying(false);
+    }, 600);
+    return () => window.clearTimeout(timer);
+  }, [allRows.length, playing, replay]);
+
+  const history = replay === null ? allRows : allRows.slice(0, replay);
+  const inRange = chartDates(history, intraday, range);
+  const pageSize = 360;
+  const end = Math.max(0, inRange.length - page * pageSize);
+  const rows = inRange.slice(Math.max(0, end - pageSize), end);
   const last = rows.at(-1);
-  const metrics = current?.data?.metrics;
-  const levels = intraday ? previousSession(allRows) : [];
+  const atLatest = replay === null && page === 0;
+  const metrics = atLatest ? current?.data?.metrics : null;
+  const levels = intraday ? previousSession(history.filter((row) => row.date <= last?.date)) : [];
+  const averages = MA.filter(({ key }) => selected.includes(key));
+  const panels = PANELS.filter(({ key }) => selected.includes(key));
+  const priceStudies = PRICE_STUDIES.filter((study) => selected.includes(study.key) && (!study.intraday || intraday));
+  const studyLines = priceStudies.flatMap((study) =>
+    study.lines.map(([key, color, name]) => [key, color, name || study.label]));
   const trend = (average) => !Number.isFinite(average) ? "—" : `${last.close >= average ? "Above" : "Below"} ${usd(average)}`;
+  const visibleMarks = last ? marks.filter(({ from, to }) => (to && to.date > from.date ? to.date : from.date) <= last.date) : [];
+  const measured = visibleMarks.findLast(({ kind }) => kind === "measure");
+  const change = measured ? measured.to.close - measured.from.close : null;
+  const barsBetween = measured ? Math.abs(allRows.indexOf(measured.to) - allRows.indexOf(measured.from)) : null;
+  const prior = last ? history[history.indexOf(last) - 1] : null;
+  const lastChange = prior ? (last.close / prior.close - 1) * 100 : null;
+
+  function resetView() {
+    setMarks([]);
+    setPending(null);
+    setTool(null);
+    setReplay(null);
+
+    setPlaying(false);
+    setPage(0);
+  }
+
+  function anchor(date) {
+    const row = rows.find((item) => item.date === date);
+    if (!row) return;
+    if (tool !== "level" && !pending) {
+      setPending(row);
+      return;
+    }
+    if (pending?.date === date) return;
+    setMarks((items) => [...items, { kind: tool, from: pending || row, to: pending ? row : null }]);
+    setPending(null);
+    setTool(null);
+  }
+
   return (
     <section className="performance-lab technicals" aria-labelledby="technicals-title">
       <header className="financial-statement-hero comparison-hero performance-hero">
         <div>
           <span className="home-feature-label">Price, trend &amp; momentum</span>
           <h2 id="technicals-title">Stock Technicals</h2>
-          <p>Study price and volume with candlesticks, moving averages, and momentum indicators.</p>
+          <p>Explore price and volume, mark key levels, and replay past market moves one candle at a time.</p>
         </div>
       </header>
       <form className="financial-statement-toolbar technicals-search" onSubmit={(event) => {
         event.preventDefault();
-        const symbol = input.trim().toUpperCase();
-        if (!/^[A-Z0-9][A-Z0-9.-]{0,11}$/.test(symbol)) {
+        const ticker = input.trim().toUpperCase();
+        if (!/^[A-Z0-9][A-Z0-9.-]{0,11}$/.test(ticker)) {
           setValidation("Enter a valid U.S. stock ticker.");
           return;
         }
         setValidation("");
-        setInput(symbol);
-        setQuery({ ...query, symbol });
+        setInput(ticker);
+        resetView();
+        if (symbol === ticker) setRefresh((value) => value + 1);
+        else setSymbol(ticker);
       }}>
         <label className="screener-filter"><span>Stock ticker</span>
           <input value={input} maxLength={12} autoComplete="off" onChange={(event) => setInput(event.target.value)} />
@@ -275,64 +498,153 @@ export function Technicals({ apiUrl, initialTicker }) {
         {validation && <p role="alert">{validation}</p>}
       </form>
 
-      <section className="performance-panel">
+      <ChartWorkspace focus={focus}>
         <div className="performance-toolbar technicals-toolbar">
-          <h3>{query.symbol}{last && ` · ${usd(last.close)}`}</h3>
-          <div role="group" aria-label="Candle interval">
-            {[["daily", "Daily"], ["5min", "5 minutes"]].map(([interval, label]) => (
-              <button type="button" key={interval} aria-pressed={query.interval === interval}
-                onClick={() => {
-                  if (query.interval !== interval) {
-                    setRange(interval === "daily" ? 66 : 1);
-                    setQuery({ ...query, interval });
-                  }
-                }}>{label}</button>
-            ))}
-          </div>
-          <div role="group" aria-label="Chart range">
-            {(intraday ? SESSION_RANGES : DAILY_RANGES).map(([label, count]) =>
-              <button type="button" key={label} aria-pressed={range === count} onClick={() => setRange(count)}>{label}</button>
-            )}
+          <h3>{symbol}{last && ` · ${usd(last.close)}`}
+            {lastChange !== null && <small style={{ color: lastChange < 0 ? DOWN : UP }}>
+              {lastChange > 0 ? "+" : ""}{decimal(lastChange)}%
+            </small>}
+          </h3>
+          <div className="technicals-actions">
+            <label className="screener-filter"><span>Candle interval</span>
+              <select value={interval} onChange={(event) => {
+                const next = event.target.value;
+                const nextIntraday = !["daily", "weekly", "monthly"].includes(next);
+                setInterval(next);
+                setRange(nextIntraday ? "5 sessions" : next === "daily" ? "3M" : "1Y");
+                resetView();
+              }}>
+                {INTERVALS.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+              </select>
+            </label>
+            <label className="screener-filter"><span>Chart type</span>
+              <select value={style} onChange={(event) => setStyle(event.target.value)}>
+                <option value="candles">Candlesticks</option>
+                <option value="ohlc">OHLC bars</option>
+                <option value="heikin">Heikin-Ashi</option>
+                <option value="line">Line</option>
+                <option value="area">Area</option>
+              </select>
+            </label>
+            <button type="button" aria-pressed={logScale} onClick={() => setLogScale(!logScale)}>Log scale</button>
+            <button type="button" aria-pressed={focus} onClick={() => setFocus(!focus)}>{focus ? "Exit focus" : "Focus chart"}</button>
           </div>
         </div>
-        <div className="performance-toolbar technicals-indicator-buttons" role="group" aria-label="Chart indicators">
-          {MA.map(({ key, label, color }) => (
-            <button type="button" key={key} aria-pressed={overlays.includes(key)}
-              style={{ "--indicator-color": color }}
-              onClick={() => setOverlays((old) => old.includes(key) ? old.filter((item) => item !== key) : [...old, key])}>
-              {label}
-            </button>
-          ))}
-          <button type="button" aria-pressed={bands} onClick={() => setBands(!bands)}>Bollinger Bands</button>
-          <button type="button" aria-pressed={showRsi} onClick={() => setShowRsi(!showRsi)}>RSI</button>
-          <button type="button" aria-pressed={showMacd} onClick={() => setShowMacd(!showMacd)}>MACD</button>
-        </div>
-        {!current && <p className="performance-notice" role="status">Loading candles…</p>}
-        {current?.error && <p className="performance-notice" role="status">{current.error}</p>}
-        {!!last && <>
-          <PriceChart rows={rows} intraday={intraday} overlays={overlays} bands={bands} levels={levels} />
-          <IndicatorChart rows={rows} kind="volume" />
-          {showRsi && <IndicatorChart rows={rows} kind="rsi" />}
-          {showMacd && <IndicatorChart rows={rows} kind="macd" />}
-          <p>Last completed candle {last.date}{intraday ? " ET · Regular session" : " · Daily close"}</p>
-        </>}
-      </section>
 
-      {!!last && <section className="performance-panel">
-        <h3>Technical snapshot</h3>
-        <dl className="technicals-snapshot">
-          <div><dt>Close vs. 50-period SMA</dt><dd>{trend(last.sma50)}</dd></div>
-          <div><dt>Close vs. 200-period SMA</dt><dd>{trend(last.sma200)}</dd></div>
-          <div><dt>RSI (14)</dt><dd>{decimal(last.rsi)}</dd></div>
-          {intraday
-            ? levels.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{usd(value)}</dd></div>)
-            : <>
-                <div><dt>52-week high</dt><dd>{usd(metrics?.high52)}</dd></div>
-                <div><dt>52-week low</dt><dd>{usd(metrics?.low52)}</dd></div>
-                <div><dt>Volume vs. prior 20 sessions</dt><dd>{Number.isFinite(metrics?.relativeVolume) ? decimal(metrics.relativeVolume) + "×" : "—"}</dd></div>
-              </>}
-        </dl>
-      </section>}
+        <div className="performance-toolbar technicals-ranges" role="group" aria-label="Chart range">
+          {(intraday ? SESSION_RANGES : DAILY_RANGES).map((label) =>
+            <button type="button" key={label} aria-pressed={range === label}
+              onClick={() => { setRange(label); setPage(0); setPending(null); }}>{label}</button>)}
+          {intraday && <button type="button" aria-pressed={showLevels}
+            onClick={() => setShowLevels(!showLevels)}>Prior session levels</button>}
+        </div>
+        <IndicatorPicker selected={selected} intraday={intraday} onPreset={setSelected}
+          onToggle={(key) => setSelected((old) => old.includes(key) ? old.filter((item) => item !== key) : [...old, key])} />
+        {!current && <p className="performance-notice" role="status">Loading candles…</p>}
+        {current?.error && <div className="technicals-actions">
+          <p className="performance-notice" role="status">{current.error}</p>
+          <button type="button" onClick={() => setRefresh((value) => value + 1)}>Retry</button>
+        </div>}
+        {!!last && <>
+          <div className="performance-toolbar technicals-draw-toolbar" role="group" aria-label="Chart tools">
+            {DRAW_TOOLS.map(([key, label]) => <button type="button" key={key} aria-pressed={tool === key}
+              onClick={() => { setTool(tool === key ? null : key); setPending(null); }}>{label}</button>)}
+            <button type="button" disabled={!pending && marks.length === 0} onClick={() => {
+              if (pending) setPending(null);
+              else setMarks((items) => items.slice(0, -1));
+            }}>Undo</button>
+            <button type="button" disabled={!pending && marks.length === 0} onClick={() => {
+              setMarks([]); setPending(null); setTool(null);
+            }}>Clear drawings</button>
+            <button type="button" onClick={() => exportCandles(rows, symbol, interval)}>Export visible bars</button>
+          </div>
+          {tool && <div className="technicals-anchor">
+            <p role="status">{pending ? `First mark at ${usd(pending.close)}. Pick another candle.` : "Pick a candle to mark its closing price."}</p>
+            <label className="screener-filter"><span>Or choose a candle by date</span>
+              <select value="" onChange={(event) => anchor(event.target.value)}>
+                <option value="">Choose a candle</option>
+                {rows.map(({ date }) => <option value={date} key={date}>{date}</option>)}
+              </select>
+            </label>
+          </div>}
+          {measured && <p className="technicals-measure" role="status">
+            {usd(measured.from.close)} to {usd(measured.to.close)} · {change >= 0 ? "+" : "−"}{usd(Math.abs(change))} · {decimal(change / measured.from.close * 100)}% · {barsBetween} bars
+          </p>}
+          {(averages.length > 0 || priceStudies.length > 0) && <ul className="technicals-legend" aria-label="Price overlays">
+            {[...averages, ...priceStudies].map(({ key, label, color, lines }) => <li key={key}>
+              <span style={{ background: color || lines[0][1] }} />{label}
+            </li>)}
+          </ul>}
+          <PriceChart rows={rows} intraday={intraday} averages={averages} studyLines={studyLines}
+            marks={visibleMarks} pending={pending} onPick={tool ? anchor : undefined}
+            levels={showLevels ? levels : []} style={style} logScale={logScale} />
+          {panels.map((panel) => <IndicatorChart key={panel.key} rows={rows} panel={panel} />)}
+          <div className="performance-toolbar technicals-history">
+            <span>{rows[0].date} to {last.date}{intraday ? " ET · Regular session" : ""}{aggregate ? " · Current period may be partial" : ""}{style === "heikin" ? " · Smoothed candles" : ""}</span>
+            <div className="technicals-actions" role="group" aria-label="Chart history and replay">
+              <button type="button" disabled={end <= pageSize || playing} onClick={() => { setPage(page + 1); setPending(null); }}>Older bars</button>
+              <button type="button" disabled={page === 0 || playing} onClick={() => { setPage(page - 1); setPending(null); }}>Newer bars</button>
+              {replay === null
+                ? <button type="button" disabled={rows.length < 2} onClick={() => {
+                    const start = rows[Math.max(0, rows.length - 16)];
+                    setReplay(allRows.indexOf(start) + 1); setPage(0); setPending(null);
+                  }}>Start replay</button>
+                : <>
+                    <button type="button" disabled={replay >= allRows.length} aria-pressed={playing}
+                      onClick={() => { setPlaying(!playing); setPage(0); setPending(null); }}>
+                      {playing ? "Pause replay" : "Play replay"}
+                    </button>
+                    <button type="button" disabled={replay <= 1 || playing} onClick={() => {
+                      setReplay(replay - 1); setPage(0); setPending(null);
+                    }}>Previous candle</button>
+                    <button type="button" disabled={replay >= allRows.length || playing} onClick={() => {
+                      setReplay(replay + 1); setPage(0); setPending(null);
+                    }}>Next candle</button>
+                    <button type="button" onClick={() => {
+                      setReplay(null); setPage(0); setPending(null); setPlaying(false);
+                    }}>Exit replay</button>
+                  </>}
+            </div>
+          </div>
+          <form key={`${symbol}:${interval}`} className="technicals-anchor" onSubmit={(event) => {
+            event.preventDefault();
+            const replayDate = new FormData(event.currentTarget).get("replayDate");
+            if (!replayDate) return;
+            const start = allRows.findIndex(({ date }) => date.slice(0, 10) >= replayDate);
+            if (start < 0) return;
+            setReplay(start + 1);
+            setPage(0);
+            setPending(null);
+            setPlaying(false);
+          }}>
+            <label className="screener-filter"><span>Replay from date</span>
+              <input type="date" name="replayDate" required min={allRows[0].date.slice(0, 10)}
+                max={allRows.at(-1).date.slice(0, 10)} />
+            </label>
+            <div className="technicals-actions"><button type="submit">Go to candle</button></div>
+          </form>
+        </>}
+      </ChartWorkspace>
+
+      {!!last && <>
+        <section className="performance-panel">
+          <h3>Technical snapshot</h3>
+          <dl className="technicals-snapshot">
+            <div><dt>Close vs. 50-period SMA</dt><dd>{trend(last.sma50)}</dd></div>
+            <div><dt>Close vs. 200-period SMA</dt><dd>{trend(last.sma200)}</dd></div>
+            <div><dt>RSI (14)</dt><dd>{decimal(last.rsi)}</dd></div>
+            <div><dt>ATR (14)</dt><dd>{usd(last.atr)}</dd></div>
+            {intraday
+              ? levels.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{usd(value)}</dd></div>)
+              : metrics && <>
+                  <div><dt>52-week high</dt><dd>{usd(metrics.high52)}</dd></div>
+                  <div><dt>52-week low</dt><dd>{usd(metrics.low52)}</dd></div>
+                  <div><dt>Volume vs. prior 20 sessions</dt><dd>{Number.isFinite(metrics.relativeVolume) ? decimal(metrics.relativeVolume) + "×" : "—"}</dd></div>
+                </>}
+          </dl>
+        </section>
+        <RiskPlanner key={symbol} symbol={symbol} last={last} />
+      </>}
     </section>
   );
 }
