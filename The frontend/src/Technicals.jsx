@@ -22,7 +22,7 @@ const INTERVALS = [
   ["1hour", "1 hour"], ["4hour", "4 hours"]
 ];
 const DAILY_RANGES = ["1M", "3M", "6M", "YTD", "1Y", "3Y", "All"];
-const SESSION_RANGES = ["1 session", "5 sessions", "10 sessions", "All"];
+const SESSION_RANGES = ["5 sessions", "10 sessions", "All"];
 const DRAW_TOOLS = [["level", "Price level"], ["trend", "Trendline"], ["fib", "Fibonacci"], ["measure", "Measure"]];
 const DEFAULT_STUDIES = ["sma50", "sma200", "volume"];
 const STUDY_PRESETS = [
@@ -532,6 +532,16 @@ export function Technicals({ apiUrl, initialTicker }) {
         </div>
 
         <div className="performance-toolbar technicals-ranges" role="group" aria-label="Chart range">
+          <button type="button" aria-pressed={intraday && range === "1 session"} onClick={() => {
+            if (!intraday) {
+              setInterval("5min");
+              resetView();
+            } else {
+              setPage(0);
+              setPending(null);
+            }
+            setRange("1 session");
+          }}>1D</button>
           {(intraday ? SESSION_RANGES : DAILY_RANGES).map((label) =>
             <button type="button" key={label} aria-pressed={range === label}
               onClick={() => { setRange(label); setPage(0); setPending(null); }}>{label}</button>)}
