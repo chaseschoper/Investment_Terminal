@@ -13079,7 +13079,7 @@ return (
                 <span className="hero-company-logo"><span>MS</span><img src={getDefaultCompanyLogoUrl("MSFT")} alt="" onLoad={(event) => event.currentTarget.parentElement?.classList.add("is-loaded")} /></span>
                 <span><small>Revenue chart</small><strong>MSFT · Microsoft</strong></span>
               </span>
-              <span className="hero-preview-arrow" aria-hidden="true">↗</span>
+              <span className="hero-preview-arrow" aria-hidden="true"><span className="external-arrow" /></span>
             </span>
             <span className="hero-revenue-preview" aria-hidden="true">
               <span className="hero-revenue-summary"><b>$331.8B</b><em>FY 2026</em></span>
@@ -13110,7 +13110,7 @@ return (
                 <span className="hero-company-logo"><span>NV</span><img src={getDefaultCompanyLogoUrl("NVDA")} alt="" onLoad={(event) => event.currentTarget.parentElement?.classList.add("is-loaded")} /></span>
                 <span><small>DCF calculator</small><strong>NVDA · NVIDIA</strong></span>
               </span>
-              <span className="hero-preview-arrow" aria-hidden="true">↗</span>
+              <span className="hero-preview-arrow" aria-hidden="true"><span className="external-arrow" /></span>
             </span>
             <span className="hero-dcf-preview" aria-hidden="true">
               <span className="hero-dcf-metrics">
@@ -13129,7 +13129,7 @@ return (
           >
             <span className="hero-preview-heading">
               <span><small>Market calendar</small><strong>Upcoming events</strong></span>
-              <span className="hero-preview-arrow" aria-hidden="true">↗</span>
+              <span className="hero-preview-arrow" aria-hidden="true"><span className="external-arrow" /></span>
             </span>
             <span className="hero-calendar-preview" aria-hidden="true">
               {["M", "T", "W", "T", "F"].map((day, index) => (
@@ -13154,7 +13154,7 @@ return (
                 <span className="hero-company-logo"><span>AP</span><img src={getDefaultCompanyLogoUrl("AAPL")} alt="" onLoad={(event) => event.currentTarget.parentElement?.classList.add("is-loaded")} /></span>
                 <span><small>Financial statements</small><strong>AAPL · FY 2025</strong></span>
               </span>
-              <span className="hero-preview-arrow" aria-hidden="true">↗</span>
+              <span className="hero-preview-arrow" aria-hidden="true"><span className="external-arrow" /></span>
             </span>
             <span className="hero-financial-preview" aria-hidden="true">
               <span><b>Revenue</b><strong>$416.2B</strong></span>

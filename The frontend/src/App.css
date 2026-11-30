@@ -578,6 +578,38 @@ body {
   font-size: 14px;
 }
 
+.external-arrow {
+  position: relative;
+  display: inline-block;
+  width: .95em;
+  height: .95em;
+  vertical-align: -.08em;
+  transform: rotate(-45deg);
+}
+
+.external-arrow::before,
+.external-arrow::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+}
+
+.external-arrow::before {
+  left: 0;
+  right: 0;
+  border-top: 1px solid currentColor;
+}
+
+.external-arrow::after {
+  right: 0;
+  width: .36em;
+  height: .36em;
+  box-sizing: border-box;
+  border-top: 1px solid currentColor;
+  border-right: 1px solid currentColor;
+  transform: translateY(-50%) rotate(45deg);
+}
+
 .hero-revenue-preview,
 .hero-financial-preview,
 .hero-dcf-preview {

@@ -167,7 +167,7 @@ export default function CongressionalTrades({ apiUrl }) {
                         <td>{row.amount || "—"}</td><td>{row.owner || "—"}</td>
                         <td>{formatDate(row.transactionDate)}</td><td>{formatDate(row.disclosureDate)}</td>
                         <td>{row.link ? <a href={row.link} target="_blank" rel="noreferrer"
-                          aria-label={`View original filing for ${row.member || row.chamber}`}>View filing ↗</a> : "—"}</td>
+                          aria-label={`View original filing for ${row.member || row.chamber}`}>View filing <span className="external-arrow" aria-hidden="true" /></a> : "—"}</td>
                       </tr>
                     );
                   })}

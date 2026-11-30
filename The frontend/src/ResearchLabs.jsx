@@ -282,7 +282,7 @@ function EarningsResults({ data, symbol }) {
         <div className="performance-toolbar">
           <h3>Earnings reports and price moves</h3>
           <a href={`https://www.sec.gov/edgar/search/#/q=${encodeURIComponent(symbol)}&filter_forms=8-K`}
-            target="_blank" rel="noreferrer">Find SEC filings ↗</a>
+            target="_blank" rel="noreferrer">Find SEC filings <span className="external-arrow" aria-hidden="true" /></a>
         </div>
         <div className="performance-table-wrap">
           <table>
