@@ -13,6 +13,7 @@ const yahooFinance = require("yahoo-finance2").default;
 const OpenAI = require("openai");
 const { PDFParse } = require("pdf-parse");
 const crypto = require("crypto");
+const { registerInstitutionalHoldings } = require("./institutionalHoldings");
 
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
@@ -16344,6 +16345,8 @@ app.get("/api/technical-candles/:ticker", async (req, res) => {
     metrics: interval === "daily" ? dailyTechnicalMetrics(symbol, candles) : null
   });
 });
+
+registerInstitutionalHoldings(app);
 
 app.get("/api/congressional-trades", async (req, res) => {
   const symbol = String(req.query.symbol || "").trim().toUpperCase();

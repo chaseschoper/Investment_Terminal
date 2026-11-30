@@ -1,0 +1,43 @@
+.institutional-holdings .performance-hero p { max-width: 730px; }
+.institutional-holdings .performance-panel { min-width: 0; }
+.institutional-controls { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; margin: 14px 0; }
+.institutional-controls .screener-filter { flex: 0 1 355px; min-width: 0; }
+.institutional-quarter { min-width: 0; }
+.institutional-holdings :is(input, select) {
+  width: 100%; min-height: 42px; box-sizing: border-box; background: #0b1623;
+  border: 1px solid #35526a; border-radius: 8px; padding: 8px 12px; color: #f4f8ff; font: inherit;
+}
+.institutional-holdings :is(input, select):focus-visible { outline-offset: 1px; }
+.institutional-featured summary { margin: 14px 0 8px; cursor: pointer; font-weight: 700; }
+.institutional-featured > div, .institutional-search-results ul {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 8px;
+}
+.institutional-search-results ul { margin: 8px 0; padding: 0; list-style: none; }
+.institutional-holdings :is(.institutional-featured, .institutional-search-results) button {
+  width: 100%; height: 100%; text-align: left; border: 1px solid #2a3e54; border-radius: 8px;
+  background: #0b1623; color: inherit; padding: 10px; cursor: pointer; font: inherit; font-size: .85rem;
+}
+.institutional-holdings :is(.institutional-featured, .institutional-search-results) button[aria-pressed="true"] {
+  background: #173f43; border-color: #42cbb3;
+}
+.institutional-holdings small { display: block; color: var(--perf-muted); margin-top: 4px; }
+.institutional-summary {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: 10px;
+}
+.institutional-summary > div { border: 1px solid #2a3e54; background: #0b1623; padding: 12px; border-radius: 8px; }
+.institutional-summary dt, .institutional-filing-links { font-size: .84rem; color: var(--perf-muted); }
+.institutional-summary dd { margin: 5px 0 0; font-weight: 750; color: #e2f2ff; }
+.institutional-filing-links { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; margin: 8px 0; }
+.institutional-filing-links a { color: #76ddef; }
+.institutional-weights ol { list-style: none; padding: 0; margin: 12px 0 0; }
+.institutional-weights li {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(60px, 2fr) 6ch;
+  gap: 10px; align-items: center; min-height: 35px; font-size: .87rem;
+}
+.institutional-weights strong { text-align: right; font-variant-numeric: tabular-nums; }
+.institutional-weights meter { width: 100%; height: 14px; }
+.institutional-weights meter::-webkit-meter-optimum-value { background: #36cdb3; }
+.institutional-weights meter::-moz-meter-bar { background: #36cdb3; }
+.institutional-holdings .institutional-filters { justify-content: flex-start; }
+.institutional-table small { white-space: nowrap; }
+.institutional-more { margin-top: 12px; }

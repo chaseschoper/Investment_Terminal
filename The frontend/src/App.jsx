@@ -22,6 +22,7 @@ import {
 import { createPortal } from "react-dom";
 import PerformanceLab from "./PerformanceLab";
 import CongressionalTrades from "./CongressionalTrades";
+import InstitutionalHoldings from "./InstitutionalHoldings";
 import { Technicals, TechnicalPresets } from "./Technicals";
 import { ResearchLab } from "./ResearchLabs";
 const formatMoney = (value) => {
@@ -1067,6 +1068,13 @@ const renderOverviewGuideIcon = (icon) => {
 
 const HOME_FEATURES = [
   {
+    id: "institutional-holdings",
+    icon: "market",
+    label: "Institutional Holdings",
+    title: "See what major investors disclosed",
+    text: "Explore SEC 13F holdings and compare positions across quarters."
+  },
+  {
     id: "technicals",
     icon: "market",
     label: "Stock Technicals",
@@ -1381,6 +1389,7 @@ const HOME_FOOTER_GROUPS = [
       ["dividend-lab", "Dividend Lab"],
       ["earnings-lab", "Earnings Lab"],
       ["congressional-trades", "Congressional Trades"],
+      ["institutional-holdings", "Institutional Holdings"],
       ["technicals", "Stock Technicals"]
     ]
   },
@@ -13035,6 +13044,7 @@ return (
         ["dividend-lab", "Dividend Lab"],
         ["earnings-lab", "Earnings Lab"],
         ["congressional-trades", "Congressional Trades"],
+        ["institutional-holdings", "Institutional Holdings"],
         ["stock-screener", "Stock Screener"],
         ["dcf-calculator", "DCF Calculator"],
         ["market-overview", "Market Overview"],
@@ -17273,6 +17283,7 @@ return (
 {activePage === "comparison" && comparisonSection}
 {activePage === "performance-lab" && <PerformanceLab apiUrl={API_URL} />}
 {activePage === "congressional-trades" && <CongressionalTrades apiUrl={API_URL} />}
+{activePage === "institutional-holdings" && <InstitutionalHoldings apiUrl={API_URL} />}
 {activePage === "technicals" && <Technicals key={technicalTicker} apiUrl={API_URL} initialTicker={technicalTicker} />}
 {activePage === "dividend-lab" && <ResearchLab key="dividend" kind="dividend" apiUrl={API_URL} />}
 {activePage === "earnings-lab" && <ResearchLab key="earnings" kind="earnings" apiUrl={API_URL} />}
