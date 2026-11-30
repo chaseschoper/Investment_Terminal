@@ -1,5 +1,6 @@
 .institutional-holdings .performance-hero p { max-width: 730px; }
 .institutional-holdings .performance-panel { min-width: 0; }
+.institutional-report { scroll-margin-top: 150px; }
 .institutional-controls { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; margin: 14px 0; }
 .institutional-controls .screener-filter { flex: 0 1 355px; min-width: 0; }
 .institutional-quarter { min-width: 0; }

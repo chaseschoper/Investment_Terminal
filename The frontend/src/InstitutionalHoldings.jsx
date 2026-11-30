@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import "./PerformanceLab.css";
 import "./InstitutionalHoldings.css";
 
@@ -47,7 +47,10 @@ function useSecRequest(url, request) {
     apiRequest(url, controller.signal).then((data) => {
       if (active) setResult({ request, data });
     }).catch((error) => {
-      if (active) setResult({ request, error: controller.signal.aborted ? "The SEC request timed out. Try again." : error.message });
+      if (!active) return;
+      const message = controller.signal.aborted ? "The SEC request timed out. Try again."
+        : error instanceof TypeError ? "MrktRally could not reach the filings service. Try again shortly." : error.message;
+      setResult({ request, error: message });
     }).finally(() => window.clearTimeout(timer));
     return () => {
       active = false;
@@ -151,6 +154,7 @@ function HoldingsTable({ data }) {
 }
 
 export default function InstitutionalHoldings({ apiUrl }) {
+  const reportRef = useRef(null);
   const [selection, setSelection] = useState({ cik: FEATURED[0].cik, quarter: "" });
   const [query, setQuery] = useState(null);
   const [input, setInput] = useState("");
@@ -164,6 +168,7 @@ export default function InstitutionalHoldings({ apiUrl }) {
 
   function openManager(cik) {
     setSelection({ cik, quarter: "" });
+    reportRef.current?.scrollIntoView({ block: "start" });
   }
 
   function submitSearch(event) {
@@ -223,7 +228,7 @@ export default function InstitutionalHoldings({ apiUrl }) {
           onClick={() => openManager(cik)}><strong>{name}</strong><small>{detail}</small></button>)}</div>
       </details>
     </section>
-    <section className="performance-panel" aria-labelledby="filing-heading">
+    <section className="performance-panel institutional-report" ref={reportRef} aria-labelledby="filing-heading">
       <div className="performance-toolbar">
         <h3 id="filing-heading">{data?.name || FEATURED.find(({ cik }) => cik === selection.cik)?.name || `CIK ${selection.cik}`}</h3>
         {quarters.length > 0 && <label className="screener-filter institutional-quarter"><span>Reporting quarter</span>
@@ -233,7 +238,7 @@ export default function InstitutionalHoldings({ apiUrl }) {
           </select>
         </label>}
       </div>
-      {!manager && <p className="performance-notice" role="status">Loading SEC filings…</p>}
+      {!manager && <p className="performance-notice" role="status">Loading this manager’s SEC filings…</p>}
       {manager?.error && <div className="performance-toolbar">
         <p className="performance-notice" role="status">{manager.error}</p>
         <button type="button" onClick={() => setSelection({ ...selection })}>Try again</button>

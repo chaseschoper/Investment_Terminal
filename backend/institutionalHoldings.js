@@ -1,5 +1,6 @@
 const axios = require("axios");
 const cheerio = require("cheerio");
+const { Parser } = require("htmlparser2");
 
 const HOUR = 60 * 60 * 1000;
 const QUARTER = /^\d{4}-(03-31|06-30|09-30|12-31)$/;
@@ -7,6 +8,8 @@ const CIK = /^\d{1,10}$/;
 const ACCESSION = /^\d{10}-\d{2}-\d{6}$/;
 const cache = new Map();
 const inFlight = new Map();
+const MAX_CACHED_ROWS = 40000;
+let cachedRows = 0;
 let nextRequest = 0;
 let outstanding = 0;
 
@@ -40,9 +43,18 @@ async function cached(key, ttl, load) {
   }
   if (inFlight.has(key)) return inFlight.get(key);
   const task = Promise.resolve().then(load).then((value) => {
+    cachedRows -= cache.get(key)?.rows ?? 0;
     cache.delete(key);
-    cache.set(key, { value, expires: Date.now() + ttl });
-    if (cache.size > 80) cache.delete(cache.keys().next().value);
+    const rows = value.rows?.length ?? 0;
+    if (rows <= MAX_CACHED_ROWS) {
+      cache.set(key, { value, rows, expires: Date.now() + ttl });
+      cachedRows += rows;
+    }
+    while (cache.size > 80 || cachedRows > MAX_CACHED_ROWS) {
+      const oldest = cache.keys().next().value;
+      cachedRows -= cache.get(oldest).rows;
+      cache.delete(oldest);
+    }
     return value;
   }).finally(() => inFlight.delete(key));
   inFlight.set(key, task);
@@ -102,12 +114,59 @@ function archiveUrl(cik, accession) {
   return `https://www.sec.gov/Archives/edgar/data/${Number(cik)}/${accession.replaceAll("-", "")}/${accession}`;
 }
 
-function parseFiling(text, filing) {
-  const documents = text.match(/<DOCUMENT>[\s\S]*?<\/DOCUMENT>/gi) || [];
+const holdingsFields = new Set(["cusip", "sshPrnamt", "value", "sshPrnamtType", "putCall", "nameOfIssuer", "titleOfClass"]);
+const localName = (name) => name.slice(name.lastIndexOf(":") + 1);
+
+async function parseHoldingsTable(xml, multiplier, rows) {
+  let entry = null;
+  let field = null;
+  const parser = new Parser({
+    onopentag(name) {
+      const tag = localName(name);
+      if (tag === "infoTable") entry = Object.create(null);
+      if (entry && holdingsFields.has(tag)) {
+        field = tag;
+        entry[tag] = "";
+      }
+    },
+    ontext(text) {
+      if (field) entry[field] += text;
+    },
+    onclosetag(name) {
+      const tag = localName(name);
+      if (tag === field) field = null;
+      if (tag !== "infoTable" || !entry) return;
+      const cusip = entry.cusip?.replace(/\s+/g, "").toUpperCase();
+      const quantity = entry.sshPrnamt?.trim();
+      const marketValue = entry.value?.trim();
+      const amountType = entry.sshPrnamtType?.trim().toUpperCase();
+      const option = entry.putCall?.trim().toUpperCase() || "";
+      if (!cusip || !/^\d+$/.test(quantity || "") || !/^\d+$/.test(marketValue || "") || !["SH", "PRN"].includes(amountType)) {
+        throw new Error("EDGAR holdings row could not be read.");
+      }
+      rows.push({
+        key: `${cusip}:${amountType}:${option}`, cusip, issuer: entry.nameOfIssuer?.trim() || "",
+        securityClass: entry.titleOfClass?.trim() || "", amountType, option, quantity: Number(quantity),
+        value: Number(marketValue) * multiplier
+      });
+      entry = null;
+      field = null;
+    }
+  }, { xmlMode: true });
+  const chunkSize = 128 * 1024;
+  for (let offset = 0; offset < xml.length; offset += chunkSize) {
+    parser.write(xml.slice(offset, offset + chunkSize));
+    // Let the shared server handle other requests between chunks of large filings.
+    if (offset + chunkSize < xml.length) await new Promise((resolve) => setImmediate(resolve));
+  }
+  parser.end();
+}
+
+async function parseFiling(text, filing) {
   let cover;
   const rows = [];
   let hasTable = false;
-  for (const document of documents) {
+  for (const [document] of text.matchAll(/<DOCUMENT>[\s\S]*?<\/DOCUMENT>/gi)) {
     const type = document.match(/<TYPE>([^\r\n<]+)/i)?.[1]?.trim().toUpperCase();
     const xml = document.match(/<XML>([\s\S]*?)<\/XML>/i)?.[1];
     if (!xml) continue;
@@ -115,28 +174,8 @@ function parseFiling(text, filing) {
       cover = cheerio.load(xml, { xml: true });
     } else if (type === "INFORMATION TABLE") {
       hasTable = true;
-      const $ = cheerio.load(xml, { xml: true });
-      const entries = $("*").filter((_, node) => node.name.split(":").at(-1) === "infoTable");
       const multiplier = filing.filed < "2023-01-03" ? 1000 : 1;
-      entries.each((_, entry) => {
-        const fields = new Map($(entry).find("*").toArray().map((node) =>
-          [node.name.split(":").at(-1), node]
-        ));
-        const field = (name) => $(fields.get(name)).text().trim();
-        const cusip = field("cusip").replace(/\s+/g, "").toUpperCase();
-        const quantity = field("sshPrnamt");
-        const marketValue = field("value");
-        const amountType = field("sshPrnamtType").toUpperCase();
-        const option = field("putCall").toUpperCase();
-        if (!cusip || !/^\d+$/.test(quantity) || !/^\d+$/.test(marketValue) || !["SH", "PRN"].includes(amountType)) {
-          throw new Error("EDGAR holdings row could not be read.");
-        }
-        rows.push({
-          key: `${cusip}:${amountType}:${option}`, cusip, issuer: field("nameOfIssuer"),
-          securityClass: field("titleOfClass"), amountType, option, quantity: Number(quantity),
-          value: Number(marketValue) * multiplier
-        });
-      });
+      await parseHoldingsTable(xml, multiplier, rows);
     }
   }
   if (!cover) throw new Error("EDGAR filing cover could not be read.");
@@ -266,6 +305,7 @@ function registerInstitutionalHoldings(app) {
     try {
       const data = await managerHoldings(cik.padStart(10, "0"), quarter);
       if (!data) return res.status(404).json({ error: "This filer has no available holdings report for that quarter." });
+      if (data.quarter && !data.priorUnavailable) res.set("Cache-Control", "private, max-age=120");
       return res.json(data);
     } catch (error) {
       if (error.response?.status === 404 && error.config?.url?.startsWith("https://data.sec.gov/submissions/CIK") &&
