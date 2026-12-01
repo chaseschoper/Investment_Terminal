@@ -16353,20 +16353,60 @@ app.get("/api/congressional-trades", async (req, res) => {
   if (symbol && !/^[A-Z0-9][A-Z0-9.-]{0,11}$/.test(symbol)) {
     return res.status(400).json({ error: "Enter a valid ticker." });
   }
+  const memberInput = typeof req.query.member === "string" ? req.query.member.trim() : "";
+  if (req.query.member !== undefined && (typeof req.query.member !== "string" || memberInput.length > 100 ||
+    (memberInput && !/^[\p{L}\p{M}\s.'’,\-]+$/u.test(memberInput)))) {
+    return res.status(400).json({ error: "Enter a valid member name." });
+  }
+  const member = memberInput.split(",").map((part) => part.trim()).reverse().join(" ").replace(/\s+/g, " ").trim();
+  const normalizeName = (value) => String(value || "").normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase();
+  const words = (value) => normalizeName(value).match(/\p{L}+/gu) || [];
+  const nameWords = words(member).filter((word) => !["jr", "sr", "ii", "iii", "iv"].includes(word));
+  if (member && nameWords.join("").length < 2) {
+    return res.status(400).json({ error: "Enter at least two letters of the member’s name." });
+  }
+  const surname = memberInput.includes(",") ? memberInput.split(",")[0].trim() :
+    member.split(" ").filter((word) => !/^(?:jr|sr|ii|iii|iv)\.?$/i.test(word)).at(-1);
+  const matchesName = (row) => {
+    const candidate = words([row.firstName, row.lastName, row.office].filter(Boolean).join(" "));
+    return nameWords.every((word) => candidate.some((part) => part.startsWith(word)));
+  };
+  const matchingMemberRows = (rows) => {
+    const matched = rows.filter((row) => row && matchesName(row));
+    const ids = new Set(matched.map((row) => row.senateID).filter(Boolean));
+    return ids.size ? rows.filter((row) => row && (ids.has(row.senateID) || matchesName(row))) : matched;
+  };
 
   const feeds = await Promise.all(["House", "Senate"].map(async (chamber) => {
-    const path = `${chamber.toLowerCase()}-${symbol ? "trades" : "latest"}`;
-    const rows = await getFmpFastData(
-      `congressional-trades:${path}:${symbol}`,
-      `https://financialmodelingprep.com/stable/${path}`,
+    const fetchFeed = (endpoint, key, params) => getFmpFastData(
+      `congressional-trades:${chamber}:${endpoint}:${key.toLowerCase()}`,
+      `https://financialmodelingprep.com/stable/${chamber.toLowerCase()}-${endpoint}`,
       {
-        params: { ...(symbol ? { symbol } : {}), page: 0, limit: 100 },
+        params,
         timeout: 6500,
         ttlMs: 30 * 60 * 1000,
         allowEmptyArray: true
       }
     );
-    return { chamber, rows };
+    if (!member) {
+      const rows = await fetchFeed(symbol ? "trades" : "latest", symbol, {
+        ...(symbol ? { symbol } : {}), page: 0, limit: 100
+      });
+      return { chamber, rows };
+    }
+    const rows = await fetchFeed("trades-by-name", member, { name: member });
+    if (!Array.isArray(rows)) return { chamber, rows };
+    const exact = matchingMemberRows(rows);
+    if (exact.length || !surname || normalizeName(surname) === normalizeName(member)) {
+      return { chamber, rows: exact };
+    }
+    const fallback = await fetchFeed("trades-by-name", surname, { name: surname });
+    if (!Array.isArray(fallback)) return { chamber, rows: fallback };
+    const narrowed = matchingMemberRows(fallback);
+    if (narrowed.length) return { chamber, rows: narrowed };
+    const surnameMatches = fallback.filter((row) => row &&
+      words(surname).every((word) => words(row.lastName).some((part) => part.startsWith(word))));
+    return { chamber, rows: surnameMatches, searchedSurname: surnameMatches.length > 0 };
   }));
   const unavailable = feeds.filter(({ rows }) => !Array.isArray(rows)).map(({ chamber }) => chamber);
   if (unavailable.length === feeds.length) {
@@ -16387,7 +16427,9 @@ app.get("/api/congressional-trades", async (req, res) => {
       return null;
     }
   };
-  const trades = feeds.flatMap(({ chamber, rows }) => (Array.isArray(rows) ? rows : [])
+  const hasNameMatch = feeds.some(({ rows, searchedSurname }) => rows?.length && !searchedSurname);
+  const matchedFeeds = hasNameMatch ? feeds.filter(({ searchedSurname }) => !searchedSurname) : feeds;
+  const trades = matchedFeeds.flatMap(({ chamber, rows }) => (Array.isArray(rows) ? rows : [])
     .filter((row) => row && (!symbol || String(row.symbol || "").toUpperCase() === symbol))
     .map((row) => ({
       chamber,
@@ -16405,7 +16447,10 @@ app.get("/api/congressional-trades", async (req, res) => {
     })));
   trades.sort((a, b) => (b.disclosureDate || "").localeCompare(a.disclosureDate || "") ||
     (b.transactionDate || "").localeCompare(a.transactionDate || ""));
-  return res.json({ symbol, trades, unavailable });
+  return res.json({
+    symbol, member, trades, unavailable,
+    surnameFallback: matchedFeeds.some((feed) => feed.searchedSurname) ? surname : null
+  });
 });
 
 app.get("/api/dividend-lab/:ticker", async (req, res) => {

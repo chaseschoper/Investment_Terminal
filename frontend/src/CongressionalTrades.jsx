@@ -21,7 +21,7 @@ function tradeCategory(type) {
 
 export default function CongressionalTrades({ apiUrl }) {
   const [ticker, setTicker] = useState("");
-  const [query, setQuery] = useState({ symbol: "" });
+  const [query, setQuery] = useState({ symbol: "", member: "" });
   const [chamber, setChamber] = useState("all");
   const [transaction, setTransaction] = useState("buy");
   const [member, setMember] = useState("");
@@ -31,13 +31,14 @@ export default function CongressionalTrades({ apiUrl }) {
 
   useEffect(() => {
     const controller = new AbortController();
-    const timer = window.setTimeout(() => controller.abort(), 10000);
+    const timer = window.setTimeout(() => controller.abort(), 16000);
     let active = true;
 
     async function fetchTrades() {
       try {
         const params = new URLSearchParams();
         if (query.symbol) params.set("symbol", query.symbol);
+        if (query.member) params.set("member", query.member);
         const response = await fetch(`${apiUrl}/api/congressional-trades?${params}`, { signal: controller.signal });
         const data = await response.json().catch(() => null);
         if (!response.ok || !Array.isArray(data?.trades)) {
@@ -63,7 +64,7 @@ export default function CongressionalTrades({ apiUrl }) {
     };
   }, [apiUrl, query]);
 
-  function submitTicker(event) {
+  function submitSearch(event) {
     event.preventDefault();
     const symbol = ticker.trim().toUpperCase();
     if (symbol && !/^[A-Z0-9][A-Z0-9.-]{0,11}$/.test(symbol)) {
@@ -73,16 +74,15 @@ export default function CongressionalTrades({ apiUrl }) {
     setInputError("");
     setTicker(symbol);
     setVisible(PAGE_SIZE);
-    setQuery({ symbol });
+    setQuery({ symbol, member: member.trim() });
   }
 
   const loaded = result?.query === query ? result : null;
-  const memberTerm = member.trim().toLowerCase();
   const trades = (loaded?.data?.trades || []).filter((row) =>
     (chamber === "all" || row.chamber === chamber) &&
-    (transaction === "all" || tradeCategory(row.type) === transaction) &&
-    (!memberTerm || String(row.member || "").toLowerCase().includes(memberTerm))
+    (transaction === "all" || tradeCategory(row.type) === transaction)
   );
+  const title = [query.member, query.symbol].filter(Boolean).join(" · ");
 
   return (
     <section className="performance-lab congressional-trades" aria-labelledby="congressional-trades-title">
@@ -96,11 +96,11 @@ export default function CongressionalTrades({ apiUrl }) {
 
       <section className="performance-panel congressional-panel" aria-labelledby="congressional-feed-title">
         <div className="performance-toolbar">
-          <h3 id="congressional-feed-title">{query.symbol ? `${query.symbol} disclosures` : "Latest disclosures"}</h3>
+          <h3 id="congressional-feed-title">{title ? `${title} disclosures` : "Latest disclosures"}</h3>
           {loaded?.data && <span>{trades.length} matching {trades.length === 1 ? "trade" : "trades"}</span>}
         </div>
 
-        <form className="congressional-filters" onSubmit={submitTicker}>
+        <form className="congressional-filters" onSubmit={submitSearch}>
           <label className="screener-filter">
             <span>Ticker</span>
             <input value={ticker} maxLength={12} onChange={(event) => setTicker(event.target.value)}
@@ -108,8 +108,8 @@ export default function CongressionalTrades({ apiUrl }) {
           </label>
           <label className="screener-filter">
             <span>Member</span>
-            <input value={member} onChange={(event) => { setMember(event.target.value); setVisible(PAGE_SIZE); }}
-              placeholder="Filter by name" autoComplete="off" />
+            <input value={member} maxLength={100} onChange={(event) => setMember(event.target.value)}
+              placeholder="Search by name" autoComplete="off" />
           </label>
           <label className="screener-filter">
             <span>Chamber</span>
@@ -127,7 +127,7 @@ export default function CongressionalTrades({ apiUrl }) {
               <option value="all">All transactions</option>
             </select>
           </label>
-          <button className="stock-search-button" type="submit">Search ticker</button>
+          <button className="stock-search-button" type="submit">Search disclosures</button>
         </form>
         {inputError && <p className="performance-notice" role="alert">{inputError}</p>}
         {!loaded && <p className="performance-notice" role="status">Loading congressional disclosures…</p>}
@@ -140,8 +140,13 @@ export default function CongressionalTrades({ apiUrl }) {
         {!!loaded?.data?.unavailable?.length && (
           <p className="performance-notice" role="status">{loaded.data.unavailable.join(" and ")} disclosures are temporarily unavailable.</p>
         )}
+        {loaded?.data?.surnameFallback && (
+          <p className="performance-notice" role="status">
+            Showing matches for the surname “{loaded.data.surnameFallback}”. Check the member name in each result.
+          </p>
+        )}
         {loaded?.data && !trades.length && (
-          <p className="performance-notice" role="status">No disclosures match these filters.</p>
+          <p className="performance-notice" role="status">No available disclosures match this search and filters.</p>
         )}
 
         {trades.length > 0 && (
