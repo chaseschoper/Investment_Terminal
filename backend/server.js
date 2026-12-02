@@ -15944,6 +15944,27 @@ app.get("/api/top-traded-stocks", async (req, res) => {
 });
 
 app.get("/api/market-indices", async (req, res) => {
+  const now = new Date();
+  const today = getNewYorkDateKey(now);
+  const minutes = getNewYorkMarketMinutes(now);
+  const { year } = getDateKeyParts(today);
+  const thanksgiving = getNthWeekdayOfMonthUtc(year, 11, 4, 4);
+  const earlyClose = [`${year}-07-03`, `${year}-11-${thanksgiving + 1}`, `${year}-12-24`].includes(today);
+  const isTradingDate = (date) => {
+    const weekday = new Date(`${date}T12:00:00Z`).getUTCDay();
+    return weekday > 0 && weekday < 6 && !isNyseHolidayDateKey(date);
+  };
+  const previousTradingDate = (date) => {
+    const day = new Date(`${date}T12:00:00Z`);
+    do {
+      day.setUTCDate(day.getUTCDate() - 1);
+      date = day.toISOString().slice(0, 10);
+    } while (!isTradingDate(date));
+    return date;
+  };
+  const sessionDate = isTradingDate(today) && minutes >= 570 ? today : previousTradingDate(today);
+  const priorSessionDate = previousTradingDate(sessionDate);
+  const isOpen = sessionDate === today && minutes < (earlyClose ? 13 : 16) * 60;
   const cached = marketIndexCache.get("latest");
   const cachedAge = cached ? Date.now() - cached.fetchedAt : Infinity;
   const freshCacheMs = 8 * 1000;
@@ -15967,73 +15988,76 @@ app.get("/api/market-indices", async (req, res) => {
     };
   };
 
+  const buildIndexFromPriorClose = (index, symbol, price, previousClose, source, extra = {}) => {
+    const priceValue = firstFiniteNumber(price);
+    const baseline = firstFiniteNumber(previousClose);
+    if (!(priceValue > 0) || !(baseline > 0)) return null;
+    const change = priceValue - baseline;
+    return buildIndexQuote(index, symbol, priceValue, change, 100 * change / baseline, source, {
+      previousClose: baseline, ...extra
+    });
+  };
+
   const parseIndexNumber = (value) => {
     if (value === null || value === undefined) return null;
     const normalized = String(value)
       .replace(/,/g, "")
+      .replace(/−/g, "-")
       .replace(/[()%+]/g, "")
       .trim();
-    const number = Number(normalized);
+    const number = normalized ? Number(normalized) : NaN;
     if (!Number.isFinite(number)) return null;
-    return String(value).includes("-") ? -Math.abs(number) : number;
+    return number;
   };
 
   const fetchFmpIndex = async (index) => {
     if (!process.env.FMP_API_KEY || !canUseFmp()) return null;
     const symbol = index.fmpSymbol || index.yahooSymbol;
-    const [intraday, response] = await Promise.all([
-      getFmpAxios("https://financialmodelingprep.com/stable/historical-chart/5min", {
-        params: {
-          symbol,
-          apikey: process.env.FMP_API_KEY
-        },
-        timeout: 1800,
-        validateStatus: () => true
-      }).catch(() => null),
-      getFmpAxios("https://financialmodelingprep.com/stable/quote", {
-        params: {
-          symbol,
-          apikey: process.env.FMP_API_KEY
-        },
-        timeout: 1800,
-        validateStatus: () => true
-      })
-    ]);
-    const latestIntradayRow = (Array.isArray(intraday?.data) ? intraday.data : [])
-      .map((row) => {
-        const price = firstFiniteNumber(row.close, row.price, row.adjClose);
-        const parsed = parseFmpMarketDateTime(firstText(row.date, row.datetime, row.timestamp));
-        if (price === null || !parsed || Number.isNaN(parsed.getTime())) return null;
-        return { time: parsed.getTime(), price };
-      })
-      .filter(Boolean)
-      .sort((a, b) => a.time - b.time)
-      .at(-1);
-    if (response.status >= 400) {
-      const error = new Error(`FMP index quote ${response.status}`);
-      error.response = response;
-      throw error;
+    if (!isOpen) {
+      const rows = await getFmpFastData(
+        `market-index-eod:${symbol}:${sessionDate}`,
+        "https://financialmodelingprep.com/stable/historical-price-eod/full",
+        {
+          params: { symbol, from: priorSessionDate, to: sessionDate },
+          timeout: 2000, ttlMs: 60 * 1000
+        }
+      );
+      if (Array.isArray(rows)) {
+        const price = firstFiniteNumber(rows.find((row) => row.date === sessionDate)?.close);
+        const previousClose = firstFiniteNumber(rows.find((row) => row.date === priorSessionDate)?.close);
+        const close = buildIndexFromPriorClose(index, symbol, price, previousClose, "FMP daily closes", {
+          sessionDate, isOfficialClose: true
+        });
+        if (close) return close;
+      }
     }
+    const response = await getFmpAxios("https://financialmodelingprep.com/stable/quote", {
+      params: { symbol, apikey: process.env.FMP_API_KEY }, timeout: 1800
+    });
     const quote = Array.isArray(response.data) ? response.data[0] : response.data;
-    const quotePrice = firstFiniteNumber(quote?.price);
-    const previousClose = firstFiniteNumber(quote?.previousClose);
-    const price = latestIntradayRow?.price && isLikelyUsMarketSession()
-      ? latestIntradayRow.price
-      : quotePrice;
-    const change = price !== null && previousClose > 0
-      ? price - previousClose
-      : firstFiniteNumber(quote?.change);
-    const indexQuote = buildIndexQuote(
-      index,
-      symbol,
-      price,
-      change,
-      change !== null && previousClose > 0 ? (change / previousClose) * 100 : quote?.changePercentage,
-      latestIntradayRow?.price && isLikelyUsMarketSession() ? "FMP 5-minute chart" : "FMP quote close",
-      { previousClose }
-    );
-    if (!indexQuote) throw new Error(`Missing ${index.label} FMP quote`);
-    return indexQuote;
+    const timestamp = parseFmpTradeTimestamp(quote?.timestamp);
+    if (!timestamp || getNewYorkDateKey(timestamp) !== sessionDate) return null;
+    return buildIndexFromPriorClose(index, symbol, quote.price, quote.previousClose, "FMP quote", { sessionDate });
+  };
+
+  const fetchNasdaqIndex = async (index) => {
+    const response = await axios.get("https://api.nasdaq.com/api/quote/NDX/info", {
+      params: { assetclass: "index" },
+      headers: {
+        "User-Agent": "Mozilla/5.0 AppleWebKit/537.36 Chrome/124 Safari/537.36",
+        Accept: "application/json,text/plain,*/*"
+      },
+      timeout: 2000
+    });
+    const data = response.data?.data;
+    const quote = data?.primaryData;
+    const date = quote?.lastTradeTimestamp?.match(/^[A-Z][a-z]{2} \d{1,2}, \d{4}/)?.[0];
+    const tradeDate = date ? new Date(`${date} 12:00:00 UTC`) : null;
+    if (data?.symbol !== "NDX" || !tradeDate || !Number.isFinite(tradeDate.getTime()) ||
+      tradeDate.toISOString().slice(0, 10) !== sessionDate) return null;
+    return buildIndexFromPriorClose(index, index.yahooSymbol,
+      parseIndexNumber(quote.lastSalePrice), parseIndexNumber(data.keyStats?.previousclose?.value),
+      "Nasdaq", { sessionDate, isOfficialClose: !isOpen && data.marketStatus === "Closed" });
   };
 
   const fetchInvestingIndex = async (index) => {
@@ -16050,15 +16074,9 @@ app.get("/api/market-indices", async (req, res) => {
     const $ = cheerio.load(response.data || "");
     const price = parseIndexNumber($('[data-test="instrument-price-last"]').first().text());
     const change = parseIndexNumber($('[data-test="instrument-price-change"]').first().text());
-    const percentChange = parseIndexNumber($('[data-test="instrument-price-change-percent"]').first().text());
-    const indexQuote = buildIndexQuote(
-      index,
-      index.yahooSymbol,
-      price,
-      change,
-      percentChange,
-      "Investing.com"
-    );
+    const indexQuote = price !== null && change !== null
+      ? buildIndexFromPriorClose(index, index.yahooSymbol, price, price - change, "Investing.com")
+      : null;
     if (!indexQuote) throw new Error(`Missing ${index.label} Investing.com price`);
     return indexQuote;
   };
@@ -16082,34 +16100,18 @@ app.get("/api/market-indices", async (req, res) => {
     );
     const result = response.data?.chart?.result?.[0];
     const meta = result?.meta || {};
-    const closes = (result?.indicators?.quote?.[0]?.close || [])
-      .map((value) => toNumberOrNull(value))
-      .filter((value) => value !== null);
-    const currentPrice = firstFiniteNumber(
-      meta.regularMarketPrice,
-      closes.at(-1)
-    );
-    const previousClose = firstFiniteNumber(
-      meta.regularMarketPreviousClose,
-      meta.previousClose,
-      closes.length > 1 ? closes.at(-2) : null,
-      meta.chartPreviousClose
-    );
-    const change = currentPrice !== null && previousClose !== null
-      ? currentPrice - previousClose
+    const closes = result?.indicators?.quote?.[0]?.close || [];
+    const bySession = new Map((result?.timestamp || []).map((time, position) => [
+      getNewYorkDateKey(new Date(time * 1000)), closes[position]
+    ]));
+    const quoteTime = parseFmpTradeTimestamp(meta.regularMarketTime);
+    const quotePrice = quoteTime && getNewYorkDateKey(quoteTime) === sessionDate
+      ? firstFiniteNumber(meta.regularMarketPrice)
       : null;
-    const percentChange = change !== null && previousClose
-      ? (change / previousClose) * 100
-      : null;
-    const indexQuote = buildIndexQuote(
-      index,
-      index.yahooSymbol,
-      currentPrice,
-      change,
-      percentChange,
-      "Yahoo Chart",
-      { previousClose }
-    );
+    const currentPrice = isOpen ? firstFiniteNumber(quotePrice, bySession.get(sessionDate))
+      : firstFiniteNumber(bySession.get(sessionDate), quotePrice);
+    const indexQuote = buildIndexFromPriorClose(index, index.yahooSymbol, currentPrice,
+      bySession.get(priorSessionDate), "Yahoo Chart", { sessionDate });
     if (!indexQuote) throw new Error(`Missing ${index.label} chart price`);
     return indexQuote;
   };
@@ -16123,28 +16125,23 @@ app.get("/api/market-indices", async (req, res) => {
       null
     );
     if (!quote) return null;
+    const quoteTime = quote.regularMarketTime instanceof Date ? quote.regularMarketTime : null;
+    if (!quoteTime || getNewYorkDateKey(quoteTime) !== sessionDate) return null;
     const price = firstYahooNumber(quote.regularMarketPrice);
     const previousClose = firstYahooNumber(quote.regularMarketPreviousClose);
-    const change = price !== null && previousClose !== null
-      ? price - previousClose
-      : firstFiniteNumber(quote.regularMarketChange);
-    const percentChange = change !== null && previousClose > 0
-      ? (change / previousClose) * 100
-      : firstFiniteNumber(quote.regularMarketChangePercent);
-    const indexQuote = buildIndexQuote(
-      index,
-      index.yahooSymbol,
-      price,
-      change,
-      percentChange,
-      "Yahoo",
-      { previousClose }
-    );
+    const indexQuote = buildIndexFromPriorClose(index, index.yahooSymbol, price, previousClose, "Yahoo", { sessionDate });
     if (!indexQuote) throw new Error(`Missing ${index.label} price`);
     return indexQuote;
   };
 
   const fetchBestIndexQuote = async (index) => {
+    const saved = cachedByKey.get(index.key);
+    if (!isOpen && saved?.sessionDate === sessionDate && saved.isOfficialClose &&
+      Date.now() - Date.parse(saved.fetchedAt) < 5 * 60 * 1000) return saved;
+    if (index.key === "nasdaq") {
+      const nasdaqQuote = await fetchNasdaqIndex(index).catch(() => null);
+      if (nasdaqQuote) return nasdaqQuote;
+    }
     const fmpQuote = await resolveWithin(
       fetchFmpIndex(index).catch((err) => {
         if (err?.response?.status !== 402 && err?.response?.status !== 403) {
@@ -16192,15 +16189,19 @@ app.get("/api/market-indices", async (req, res) => {
       fetchBestIndexQuote(index)
     ));
 
-    const mergedIndices = MARKET_INDICES.map((index) =>
-      indexQuotes.find((item) => item?.key === index.key)
-    ).filter(Boolean);
+    const updatedAt = new Date().toISOString();
+    const mergedIndices = indexQuotes.map((item, position) => {
+      const saved = cachedByKey.get(MARKET_INDICES[position].key);
+      if (!isOpen && saved?.sessionDate === sessionDate && saved.isOfficialClose && !item?.isOfficialClose) return saved;
+      if (item) return { ...item, fetchedAt: item.fetchedAt || updatedAt };
+      return saved?.sessionDate === sessionDate ? saved : null;
+    }).filter(Boolean);
     const data = {
       indices: mergedIndices,
-      updatedAt: new Date().toISOString()
+      updatedAt, sessionDate, isOpen
     };
 
-    if (data.indices.length === MARKET_INDICES.length) {
+    if (data.indices.length) {
       marketIndexCache.set("latest", {
         fetchedAt: Date.now(),
         data
@@ -16211,7 +16212,7 @@ app.get("/api/market-indices", async (req, res) => {
   };
 
   const startBackgroundRefresh = () => {
-    if (marketIndexRefreshPromise) return;
+    if (marketIndexRefreshPromise) return marketIndexRefreshPromise;
     marketIndexRefreshPromise = fetchFreshIndices()
       .catch((err) => {
         console.log("Market index background refresh skipped:", err.message);
@@ -16219,19 +16220,21 @@ app.get("/api/market-indices", async (req, res) => {
       .finally(() => {
         marketIndexRefreshPromise = null;
       });
+    return marketIndexRefreshPromise;
   };
 
-  if (cached?.data?.indices?.length && cachedAge < freshCacheMs) {
+  const sameSession = cached?.data?.sessionDate === sessionDate && cached?.data?.isOpen === isOpen;
+  if (sameSession && cached?.data?.indices?.length && cachedAge < freshCacheMs) {
     return res.json(cached.data);
   }
 
-  if (cached?.data?.indices?.length && cachedAge < staleCacheMs) {
+  if (sameSession && cached?.data?.indices?.length && cachedAge < staleCacheMs) {
     startBackgroundRefresh();
     return res.json({ ...cached.data, stale: true, refreshing: true });
   }
 
   try {
-    const data = await resolveWithin(fetchFreshIndices(), 6500, null);
+    const data = await resolveWithin(startBackgroundRefresh(), 7000, null);
     if (data?.indices?.length) return res.json(data);
   } catch (err) {
     console.log("Market indices refresh failed:", err.message);

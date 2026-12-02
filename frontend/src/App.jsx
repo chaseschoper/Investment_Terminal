@@ -4027,7 +4027,7 @@ const DEFAULT_PORTFOLIO = {
   positions: []
 };
 const SAVED_LISTS_STORAGE_KEY = "mrktrally-saved-lists";
-const MARKET_INDICES_STORAGE_KEY = "mrktrally-market-indices-v2";
+const MARKET_INDICES_STORAGE_KEY = "mrktrally-market-indices-v3";
 const MARKET_INDICES_CACHE_TTL_MS = 5 * 60 * 1000;
 const MARKET_MOVERS_STORAGE_KEY = "mrktrally-market-movers";
 const SAVED_QUOTES_STORAGE_KEY = "mrktrally-saved-quotes";
@@ -11758,7 +11758,8 @@ const marketOverviewStrip = (
 
     <div className="market-index-grid">
       {displayedMarketIndices.map((index) => (
-          <div className={`market-index-card ${getMarketIndexTone(index.percentChange)}`} key={index.key}>
+          <div className={`market-index-card ${getMarketIndexTone(index.percentChange)}`} key={index.key}
+            title={[index.sessionDate, index.source].filter(Boolean).join(" · ") || undefined}>
             <span className="market-index-label">{index.label}</span>
             <strong>{isNumber(index.price) ? formatIndexPrice(index.price) : "Loading"}</strong>
             <span className={`market-index-change ${
