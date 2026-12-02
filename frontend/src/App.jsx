@@ -4027,7 +4027,7 @@ const DEFAULT_PORTFOLIO = {
   positions: []
 };
 const SAVED_LISTS_STORAGE_KEY = "mrktrally-saved-lists";
-const MARKET_INDICES_STORAGE_KEY = "mrktrally-market-indices-v3";
+const MARKET_INDICES_STORAGE_KEY = "mrktrally-market-indices-v4";
 const MARKET_INDICES_CACHE_TTL_MS = 5 * 60 * 1000;
 const MARKET_MOVERS_STORAGE_KEY = "mrktrally-market-movers";
 const SAVED_QUOTES_STORAGE_KEY = "mrktrally-saved-quotes";
@@ -4035,7 +4035,7 @@ const SAVED_QUOTES_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const MARKET_INDEX_ORDER = [
   { key: "sp500", label: "S&P 500" },
   { key: "dow", label: "Dow Jones" },
-  { key: "nasdaq", label: "Nasdaq 100" },
+  { key: "nasdaq-composite", label: "Nasdaq Composite" },
   { key: "russell2000", label: "Russell 2000" }
 ];
 

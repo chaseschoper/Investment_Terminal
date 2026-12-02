@@ -739,7 +739,7 @@ const KNOWN_FINANCIAL_INSTITUTIONS = new Set([
 const MARKET_INDICES = [
   { key: "sp500", label: "S&P 500", yahooSymbol: "^GSPC", fmpSymbol: "^GSPC", investingPath: "us-spx-500" },
   { key: "dow", label: "Dow Jones", yahooSymbol: "^DJI", fmpSymbol: "^DJI", investingPath: "us-30" },
-  { key: "nasdaq", label: "Nasdaq 100", yahooSymbol: "^NDX", fmpSymbol: "^NDX", investingPath: "nq-100" },
+  { key: "nasdaq-composite", label: "Nasdaq Composite", yahooSymbol: "^IXIC", fmpSymbol: "^IXIC", nasdaqCode: "COMP", investingPath: "nasdaq-composite" },
   { key: "russell2000", label: "Russell 2000", yahooSymbol: "^RUT", fmpSymbol: "^RUT", investingPath: "smallcap-2000" }
 ];
 
@@ -16041,7 +16041,7 @@ app.get("/api/market-indices", async (req, res) => {
   };
 
   const fetchNasdaqIndex = async (index) => {
-    const response = await axios.get("https://api.nasdaq.com/api/quote/NDX/info", {
+    const response = await axios.get(`https://api.nasdaq.com/api/quote/${index.nasdaqCode}/info`, {
       params: { assetclass: "index" },
       headers: {
         "User-Agent": "Mozilla/5.0 AppleWebKit/537.36 Chrome/124 Safari/537.36",
@@ -16053,7 +16053,7 @@ app.get("/api/market-indices", async (req, res) => {
     const quote = data?.primaryData;
     const date = quote?.lastTradeTimestamp?.match(/^[A-Z][a-z]{2} \d{1,2}, \d{4}/)?.[0];
     const tradeDate = date ? new Date(`${date} 12:00:00 UTC`) : null;
-    if (data?.symbol !== "NDX" || !tradeDate || !Number.isFinite(tradeDate.getTime()) ||
+    if (data?.symbol !== index.nasdaqCode || !tradeDate || !Number.isFinite(tradeDate.getTime()) ||
       tradeDate.toISOString().slice(0, 10) !== sessionDate) return null;
     return buildIndexFromPriorClose(index, index.yahooSymbol,
       parseIndexNumber(quote.lastSalePrice), parseIndexNumber(data.keyStats?.previousclose?.value),
@@ -16138,7 +16138,7 @@ app.get("/api/market-indices", async (req, res) => {
     const saved = cachedByKey.get(index.key);
     if (!isOpen && saved?.sessionDate === sessionDate && saved.isOfficialClose &&
       Date.now() - Date.parse(saved.fetchedAt) < 5 * 60 * 1000) return saved;
-    if (index.key === "nasdaq") {
+    if (index.nasdaqCode) {
       const nasdaqQuote = await fetchNasdaqIndex(index).catch(() => null);
       if (nasdaqQuote) return nasdaqQuote;
     }
