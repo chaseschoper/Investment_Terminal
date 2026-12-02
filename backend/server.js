@@ -1922,6 +1922,46 @@ function isNyseHolidayDateKey(dateKey) {
   return parts ? getNyseHolidayKeysForYear(parts.year).has(dateKey) : false;
 }
 
+function isUsEquityTradingDate(date) {
+  const weekday = new Date(`${date}T12:00:00Z`).getUTCDay();
+  return weekday > 0 && weekday < 6 && !isNyseHolidayDateKey(date);
+}
+
+function getPreviousUsEquityTradingDate(date) {
+  const day = new Date(`${date}T12:00:00Z`);
+  do {
+    day.setUTCDate(day.getUTCDate() - 1);
+    date = day.toISOString().slice(0, 10);
+  } while (!isUsEquityTradingDate(date));
+  return date;
+}
+
+function getUsEquityCloseMinute(date) {
+  const { year } = getDateKeyParts(date);
+  const thanksgiving = getNthWeekdayOfMonthUtc(year, 11, 4, 4);
+  const earlyClose = [`${year}-07-03`, `${year}-11-${thanksgiving + 1}`, `${year}-12-24`].includes(date);
+  return (earlyClose ? 13 : 16) * 60;
+}
+
+function getStockExtendedQuoteWindow(now) {
+  const today = getNewYorkDateKey(now);
+  const minutes = getNewYorkMarketMinutes(now);
+  const tradingToday = isUsEquityTradingDate(today);
+  const closeMinute = getUsEquityCloseMinute(today);
+  if (tradingToday && minutes >= 570 && minutes < closeMinute) {
+    return { nextCheckMs: Math.max(1000, (closeMinute - minutes) * 60000 - now.getTime() % 60000) };
+  }
+  const prior = getPreviousUsEquityTradingDate(today);
+  if (tradingToday && minutes >= 240 && minutes < 570) {
+    return { session: "preMarket", tradeDay: today, closeDay: prior, nextCheckMs: 60000 };
+  }
+  const tradeDay = tradingToday && minutes >= closeMinute ? today : prior;
+  return {
+    session: "afterHours", tradeDay, closeDay: tradeDay,
+    nextCheckMs: tradeDay === today && minutes < 1200 ? 60000 : 5 * 60000
+  };
+}
+
 function getFmpExtendedHoursSession(timestamp, now = new Date()) {
   const tradeDate = parseFmpTradeTimestamp(timestamp);
   if (!tradeDate) return null;
@@ -1960,9 +2000,8 @@ function getFmpExtendedHoursSession(timestamp, now = new Date()) {
   return null;
 }
 
-function buildAfterHoursSessionQuote(afterHoursTrade, closePrice) {
+function buildAfterHoursSessionQuote(afterHoursTrade, closePrice, session = getFmpExtendedHoursSession(afterHoursTrade?.timestamp)) {
   if (!afterHoursTrade || afterHoursTrade.price === null || afterHoursTrade.price === undefined) return null;
-  const session = getFmpExtendedHoursSession(afterHoursTrade.timestamp);
   if (!session) return null;
   const price = toNumberOrNull(afterHoursTrade.price);
   const close = toNumberOrNull(closePrice);
@@ -15947,24 +15986,9 @@ app.get("/api/market-indices", async (req, res) => {
   const now = new Date();
   const today = getNewYorkDateKey(now);
   const minutes = getNewYorkMarketMinutes(now);
-  const { year } = getDateKeyParts(today);
-  const thanksgiving = getNthWeekdayOfMonthUtc(year, 11, 4, 4);
-  const earlyClose = [`${year}-07-03`, `${year}-11-${thanksgiving + 1}`, `${year}-12-24`].includes(today);
-  const isTradingDate = (date) => {
-    const weekday = new Date(`${date}T12:00:00Z`).getUTCDay();
-    return weekday > 0 && weekday < 6 && !isNyseHolidayDateKey(date);
-  };
-  const previousTradingDate = (date) => {
-    const day = new Date(`${date}T12:00:00Z`);
-    do {
-      day.setUTCDate(day.getUTCDate() - 1);
-      date = day.toISOString().slice(0, 10);
-    } while (!isTradingDate(date));
-    return date;
-  };
-  const sessionDate = isTradingDate(today) && minutes >= 570 ? today : previousTradingDate(today);
-  const priorSessionDate = previousTradingDate(sessionDate);
-  const isOpen = sessionDate === today && minutes < (earlyClose ? 13 : 16) * 60;
+  const sessionDate = isUsEquityTradingDate(today) && minutes >= 570 ? today : getPreviousUsEquityTradingDate(today);
+  const priorSessionDate = getPreviousUsEquityTradingDate(sessionDate);
+  const isOpen = sessionDate === today && minutes < getUsEquityCloseMinute(today);
   const cached = marketIndexCache.get("latest");
   const cachedAge = cached ? Date.now() - cached.fetchedAt : Infinity;
   const freshCacheMs = 8 * 1000;
@@ -17704,6 +17728,46 @@ app.get("/api/commodities/:symbol", async (req, res) => {
     console.log("Commodity data failed:", req.params.symbol, err.response?.status || err.message);
     return res.status(502).json({ error: "Commodity data not found yet" });
   }
+});
+
+app.get("/api/stock-extended-quote/:ticker", async (req, res) => {
+  const requestedTicker = req.params.ticker.trim().toUpperCase();
+  const symbol = TICKER_ALIASES[requestedTicker] || requestedTicker;
+  if (!/^[A-Z0-9][A-Z0-9.-]{0,11}$/.test(symbol) || isBlockedStockOnlySymbol(symbol)) {
+    return res.status(400).json({ error: "Invalid stock ticker" });
+  }
+
+  const { session, tradeDay, closeDay, nextCheckMs } = getStockExtendedQuoteWindow(new Date());
+  const empty = { symbol, trade: null, nextCheckMs };
+  if (!session) return res.json(empty);
+
+  const trade = await fetchFmpAfterHoursTrade(symbol);
+  const tradedAt = parseFmpTradeTimestamp(trade?.timestamp);
+  if (!tradedAt || tradedAt.getTime() > Date.now() || getNewYorkDateKey(tradedAt) !== tradeDay) {
+    return res.json(empty);
+  }
+  const tradedMinute = getNewYorkMarketMinutes(tradedAt);
+  const inWindow = session === "preMarket" ? tradedMinute >= 240 && tradedMinute < 570
+    : tradedMinute >= getUsEquityCloseMinute(tradeDay) && tradedMinute < 1200;
+  if (!inWindow || !(trade.price > 0)) return res.json(empty);
+
+  const closes = await getFmpFastData(
+    `extended-quote-close:${symbol}:${closeDay}`,
+    "https://financialmodelingprep.com/stable/historical-price-eod/full",
+    {
+      params: { symbol, from: closeDay, to: closeDay },
+      timeout: 2500, ttlMs: 2 * 60 * 1000, emptyTtlMs: 30 * 1000, allowEmptyArray: true
+    }
+  );
+  const regularClose = Array.isArray(closes) ? closes.find((row) => row?.date === closeDay)?.close : null;
+  return res.json({
+    symbol, nextCheckMs,
+    trade: {
+      ...buildAfterHoursSessionQuote(trade, regularClose, session),
+      timestamp: tradedAt.toISOString(),
+      closeDate: regularClose > 0 ? closeDay : null
+    }
+  });
 });
 
 app.get("/api/stock-summary/:ticker", async (req, res) => {

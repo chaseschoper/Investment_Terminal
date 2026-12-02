@@ -7846,6 +7846,17 @@ body {
   line-height: 1.35;
 }
 
+.stock-extended-quote-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 8px;
+  align-items: baseline;
+  font-variant-numeric: tabular-nums;
+}
+
+.stock-extended-quote-line b:first-of-type { color: #e8f1fa; }
+.stock-hero-after-hours small { display: block; margin-top: 3px; font-weight: 500; }
+
 .watchlist-label {
   color: #f9fafb;
   font-size: 14px;

@@ -23,6 +23,7 @@ import { createPortal } from "react-dom";
 import PerformanceLab from "./PerformanceLab";
 import CongressionalTrades from "./CongressionalTrades";
 import InstitutionalHoldings from "./InstitutionalHoldings";
+import StockExtendedQuote from "./StockExtendedQuote";
 import { Technicals, TechnicalPresets } from "./Technicals";
 import { ResearchLab } from "./ResearchLabs";
 const formatMoney = (value) => {
@@ -11429,32 +11430,6 @@ const activeCompanyDocumentCards =
 const marketSignal = getMarketSignal(marketIndices);
 const marketClock = getMarketClock(marketClockNow);
 const displayedStockPrice = stockChartMeta?.price ?? stockData?.price;
-const afterHoursTrade = stockData?.afterHoursTrade;
-const hasAfterHoursTrade = isNumber(afterHoursTrade?.price);
-const afterHoursBaseline = isNumber(displayedStockPrice)
-  ? displayedStockPrice
-  : isNumber(stockData?.regularClose)
-    ? stockData.regularClose
-    : isNumber(afterHoursTrade?.regularClose)
-      ? afterHoursTrade.regularClose
-      : null;
-const afterHoursChange = isNumber(afterHoursTrade?.price) && isNumber(afterHoursBaseline)
-  ? afterHoursTrade.price - afterHoursBaseline
-  : null;
-const afterHoursPercentChange = isNumber(afterHoursChange) && afterHoursBaseline > 0
-  ? (afterHoursChange / afterHoursBaseline) * 100
-  : null;
-const formatAfterHoursTimestamp = (value) => {
-  if (!value) return "";
-  const parsed = new Date(value);
-  if (!Number.isFinite(parsed.getTime())) return "";
-  return parsed.toLocaleString(undefined, {
-    month: "short",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit"
-  });
-};
 const normalizeRevenueSegmentPanel = (source, fallbackTitle) => {
   const rows = Array.isArray(source?.segments) ? source.segments : [];
   const total = rows.reduce((sum, item) => sum + (isNumber(item.value) ? item.value : 0), 0);
@@ -15497,12 +15472,8 @@ return (
           {formatSignedPercent(stockChartMeta.percentChange)}
         </em>
       )}
-      {hasAfterHoursTrade ? (
-        <small className="stock-hero-after-hours">
-          {afterHoursTrade.label || "After Hours"} {formatPrice(afterHoursTrade.price)}
-          {isNumber(afterHoursPercentChange) ? ` ${formatSignedPercent(afterHoursPercentChange)}` : ""}
-        </small>
-      ) : null}
+      <StockExtendedQuote key={ticker} apiUrl={API_URL} symbol={ticker}
+        formatPrice={formatPrice} formatPercent={formatSignedPercent} />
     </div>
   </div>
 </section>
