@@ -15,8 +15,6 @@ import {
 } from "recharts";
 
 import {
-  lazy,
-  Suspense,
   useEffect,
   useRef,
   useState
@@ -27,8 +25,6 @@ import CongressionalTrades from "./CongressionalTrades";
 import InstitutionalHoldings from "./InstitutionalHoldings";
 import { Technicals, TechnicalPresets } from "./Technicals";
 import { ResearchLab } from "./ResearchLabs";
-const OptionsChain = lazy(() => import("./OptionsChain"));
-
 const formatMoney = (value) => {
 
   if (value === null || value === undefined) return "N/A";
@@ -64,7 +60,6 @@ const HOLIDAY_PAGE_DECORATIONS = {
   "stock-screener": { glyph: "✧︎", accent: "34, 197, 94", accentTwo: "251, 191, 36" },
   "dcf-calculator": { glyph: "❈︎", accent: "244, 63, 94", accentTwo: "251, 191, 36" },
   "market-overview": { glyph: "❉︎", accent: "56, 189, 248", accentTwo: "34, 197, 94" },
-  "options-chain": { glyph: "✧︎", accent: "45, 212, 191", accentTwo: "235, 166, 107" },
   etfs: { glyph: "◇", accent: "45, 212, 191", accentTwo: "239, 68, 68" },
   portfolio: { glyph: "✣︎", accent: "34, 197, 94", accentTwo: "251, 191, 36" },
   "earnings-calendar": { glyph: "✤︎", accent: "239, 68, 68", accentTwo: "34, 197, 94" },
@@ -1073,13 +1068,6 @@ const renderOverviewGuideIcon = (icon) => {
 
 const HOME_FEATURES = [
   {
-    id: "options-chain",
-    icon: "market",
-    label: "Options Chain",
-    title: "Compare calls and puts by strike",
-    text: "Browse expirations and compare quotes, open interest, implied volatility, and Greeks."
-  },
-  {
     id: "institutional-holdings",
     icon: "market",
     label: "Institutional Holdings",
@@ -1402,7 +1390,6 @@ const HOME_FOOTER_GROUPS = [
       ["earnings-lab", "Earnings Lab"],
       ["congressional-trades", "Congressional Trades"],
       ["institutional-holdings", "Institutional Holdings"],
-      ["options-chain", "Options Chain"],
       ["technicals", "Stock Technicals"]
     ]
   },
@@ -13050,7 +13037,6 @@ return (
         ["home", "Home"],
         ["overview", "Stock Overview"],
         ["technicals", "Stock Technicals"],
-        ["options-chain", "Options Chain"],
         ["financial-statements", "Financial Statements"],
         ["fundamental-charts", "Fundamental Charts"],
         ["projections", "Projections"],
@@ -17300,9 +17286,6 @@ return (
 {activePage === "congressional-trades" && <CongressionalTrades apiUrl={API_URL} />}
 {activePage === "institutional-holdings" && <InstitutionalHoldings apiUrl={API_URL} />}
 {activePage === "technicals" && <Technicals key={technicalTicker} apiUrl={API_URL} initialTicker={technicalTicker} />}
-{activePage === "options-chain" && <Suspense fallback={<p role="status">Loading Options Chain…</p>}>
-  <OptionsChain apiUrl={API_URL} />
-</Suspense>}
 {activePage === "dividend-lab" && <ResearchLab key="dividend" kind="dividend" apiUrl={API_URL} />}
 {activePage === "earnings-lab" && <ResearchLab key="earnings" kind="earnings" apiUrl={API_URL} />}
 
