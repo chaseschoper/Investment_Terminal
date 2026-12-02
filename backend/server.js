@@ -14,6 +14,7 @@ const OpenAI = require("openai");
 const { PDFParse } = require("pdf-parse");
 const crypto = require("crypto");
 const { registerInstitutionalHoldings } = require("./institutionalHoldings");
+const { registerOptionsChain } = require("./optionsChain");
 
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
@@ -16350,6 +16351,15 @@ app.get("/api/technical-candles/:ticker", async (req, res) => {
 });
 
 registerInstitutionalHoldings(app);
+registerOptionsChain(app, async (symbol) => {
+  const rows = await getFmpFastData(`options-underlying:${symbol}`, "https://financialmodelingprep.com/stable/quote", {
+    params: { symbol }, timeout: 1500, ttlMs: 60 * 1000
+  });
+  const quote = Array.isArray(rows) ? rows[0] : null;
+  const price = firstFiniteNumber(quote?.price);
+  const tradedAt = parseFmpTradeTimestamp(quote?.timestamp);
+  return price > 0 ? { price, source: "FMP", asOf: tradedAt?.toISOString() || null } : null;
+});
 
 app.get("/api/congressional-trades", async (req, res) => {
   const symbol = String(req.query.symbol || "").trim().toUpperCase();
