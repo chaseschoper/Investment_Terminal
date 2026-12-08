@@ -16009,7 +16009,6 @@ return (
       <div>
         <span className="home-feature-label">Load fewer metrics at once</span>
         <h3 id="metric-group-picker-title">Choose a metric group</h3>
-        <p>Each group loads independently. Opening another group switches the cards and avoids one large request.</p>
       </div>
       <div className="metric-group-picker-buttons">
         {detailedMetricGroups.map((group) => (
