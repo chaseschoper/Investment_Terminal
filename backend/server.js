@@ -16162,10 +16162,6 @@ app.get("/api/market-indices", async (req, res) => {
     const saved = cachedByKey.get(index.key);
     if (!isOpen && saved?.sessionDate === sessionDate && saved.isOfficialClose &&
       Date.now() - Date.parse(saved.fetchedAt) < 5 * 60 * 1000) return saved;
-    if (index.nasdaqCode) {
-      const nasdaqQuote = await fetchNasdaqIndex(index).catch(() => null);
-      if (nasdaqQuote) return nasdaqQuote;
-    }
     const fmpQuote = await resolveWithin(
       fetchFmpIndex(index).catch((err) => {
         if (err?.response?.status !== 402 && err?.response?.status !== 403) {
@@ -16179,7 +16175,8 @@ app.get("/api/market-indices", async (req, res) => {
     );
     if (fmpQuote) return fmpQuote;
 
-    const [yahooChartQuote, yahooQuote, investingQuote] = await Promise.all([
+    const [nasdaqQuote, yahooChartQuote, yahooQuote, investingQuote] = await Promise.all([
+      index.nasdaqCode ? fetchNasdaqIndex(index).catch(() => null) : null,
       resolveWithin(
         fetchYahooChartIndex(index).catch((err) => {
           console.log("Market index Yahoo chart skipped:", index.label, err.response?.status || err.message);
@@ -16205,7 +16202,7 @@ app.get("/api/market-indices", async (req, res) => {
         null
       )
     ]);
-    return yahooChartQuote || yahooQuote || investingQuote || null;
+    return nasdaqQuote || yahooChartQuote || yahooQuote || investingQuote || null;
   };
 
   const fetchFreshIndices = async () => {
