@@ -443,8 +443,12 @@ export function Technicals({ apiUrl, initialTicker }) {
   const measured = visibleMarks.findLast(({ kind }) => kind === "measure");
   const change = measured ? measured.to.close - measured.from.close : null;
   const barsBetween = measured ? Math.abs(allRows.indexOf(measured.to) - allRows.indexOf(measured.from)) : null;
-  const prior = last ? history[history.indexOf(last) - 1] : null;
-  const lastChange = prior ? (last.close / prior.close - 1) * 100 : null;
+  // Measure the selected range even when the chart shows only one page of its bars.
+  const first = inRange[0];
+  const startPrice = intraday ? first?.open : first?.close;
+  const rangeChange = last && startPrice > 0 && (intraday || first !== last)
+    ? 100 * (last.close - startPrice) / startPrice
+    : null;
 
   function resetView() {
     setMarks([]);
@@ -501,8 +505,9 @@ export function Technicals({ apiUrl, initialTicker }) {
       <ChartWorkspace focus={focus}>
         <div className="performance-toolbar technicals-toolbar">
           <h3>{symbol}{last && ` · ${usd(last.close)}`}
-            {lastChange !== null && <small style={{ color: lastChange < 0 ? DOWN : UP }}>
-              {lastChange > 0 ? "+" : ""}{decimal(lastChange)}%
+            {rangeChange !== null && <small style={{ color: rangeChange < 0 ? DOWN : UP }}
+              title={`Price change from ${first.date} to ${last.date}`}>
+              {rangeChange > 0 ? "+" : ""}{decimal(rangeChange)}%
             </small>}
           </h3>
           <div className="technicals-actions">
