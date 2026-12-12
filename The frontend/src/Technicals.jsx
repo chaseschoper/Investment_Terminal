@@ -1,10 +1,11 @@
-import { useEffect, useId, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
-  Area, Bar, CartesianGrid, ComposedChart, Line, ReferenceLine, ResponsiveContainer,
+  Area, Bar, CartesianGrid, ComposedChart, Line, ReferenceArea, ReferenceDot, ReferenceLine, ResponsiveContainer,
   Tooltip, XAxis, YAxis
 } from "recharts";
-import { aggregateCandles, extraStudies, PANELS, PRICE_STUDIES } from "./TechnicalStudies.js";
+import { aggregateCandles, backtestCrossovers, candlePatterns, extraStudies, PANELS, PRICE_STUDIES } from "./TechnicalStudies.js";
+import { ChartNavigation, ComparisonPane, FundamentalsPane, StrategyReport, VolumeProfile } from "./TechnicalWorkspace.jsx";
 import "./PerformanceLab.css";
 import "./Technicals.css";
 
@@ -23,7 +24,18 @@ const INTERVALS = [
 ];
 const DAILY_RANGES = ["1M", "3M", "6M", "YTD", "1Y", "3Y", "All"];
 const SESSION_RANGES = ["5 sessions", "10 sessions", "All"];
-const DRAW_TOOLS = [["level", "Price level"], ["trend", "Trendline"], ["fib", "Fibonacci"], ["measure", "Measure"]];
+const DRAW_TOOLS = [
+  ["level", "Price level"], ["vertical", "Date marker"], ["trend", "Trendline"], ["fib", "Fibonacci"],
+  ["box", "Price zone"], ["note", "Note"], ["measure", "Measure"]
+];
+const SINGLE_ANCHOR = new Set(["level", "vertical", "note"]);
+const STRATEGIES = {
+  ema: ["ema9", "ema20", "EMA 9 / 20 crossover"],
+  sma: ["sma20", "sma50", "SMA 20 / 50 crossover"]
+};
+const PAGE_SIZE = 360;
+const DEFAULT_VIEWPORT = { size: PAGE_SIZE, offset: 0 };
+const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 const DEFAULT_STUDIES = ["sma50", "sma200", "volume"];
 const STUDY_PRESETS = [
   ["Trend", DEFAULT_STUDIES],
@@ -201,7 +213,7 @@ function previousSession(rows) {
   ];
 }
 
-function PriceChart({ rows, intraday, averages, studyLines, levels, marks, pending, onPick, style, logScale }) {
+function PriceChart({ rows, intraday, averages, studyLines, levels, marks, pending, onPick, style, logScale, events }) {
   const gradientId = useId();
   const visiblePrices = rows.flatMap((row) => [
     row.low, row.high, ...(style === "heikin" ? row.heikinWick : []), ...averages.map(({ key }) => row[key]),
@@ -214,10 +226,11 @@ function PriceChart({ rows, intraday, averages, studyLines, levels, marks, pendi
   const visibleDates = new Set(rows.map(({ date }) => date));
   const horizontal = [...levels];
   for (const mark of marks) {
-    if (mark.kind === "level") horizontal.push([usd(mark.from.close), mark.from.close, "#f5bf70"]);
+    if (mark.kind === "level") horizontal.push([mark.label || usd(mark.fromPrice), mark.fromPrice, "#f5bf70"]);
     if (mark.kind === "fib") {
       for (const ratio of [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1]) {
-        horizontal.push([`${ratio * 100}% Fib`, mark.to.close + (mark.from.close - mark.to.close) * ratio, "#a696ed"]);
+        horizontal.push([`${ratio * 100}% ${mark.label || "Fib"}`,
+          mark.toPrice + (mark.fromPrice - mark.toPrice) * ratio, "#a696ed"]);
       }
     }
   }
@@ -252,15 +265,60 @@ function PriceChart({ rows, intraday, averages, studyLines, levels, marks, pendi
               <ReferenceLine key={`${label}-${i}`} y={value} stroke={color} strokeDasharray="5 4"
                 label={{ value: label, position: "insideTopLeft", fill: color, fontSize: 11 }} />
             ))}
+          {marks.filter(({ kind, from }) => kind === "vertical" && visibleDates.has(from.date))
+            .map(({ id, from, label }) => <ReferenceLine key={id} x={from.date} stroke="#67e8f9" strokeDasharray="4 4"
+              label={label ? { value: label, position: "insideTopRight", fill: "#67e8f9", fontSize: 11 } : undefined} />)}
+          {marks.filter(({ kind, from }) => kind === "note" && visibleDates.has(from.date))
+            .map(({ id, from, fromPrice, label }) => <ReferenceDot key={id} x={from.date} y={fromPrice} r={4} fill="#67e8f9"
+              label={{ value: label || "Note", position: "top", fill: "#e6f1ff", fontSize: 11 }} />)}
           {marks.filter(({ kind, from, to }) =>
             ["trend", "measure"].includes(kind) && visibleDates.has(from.date) && visibleDates.has(to.date))
-            .map(({ kind, from, to }, i) => <ReferenceLine key={i} stroke={kind === "measure" ? "#67e8f9" : "#f5bf70"}
-              strokeWidth={2} segment={[{ x: from.date, y: from.close }, { x: to.date, y: to.close }]} />)}
+            .map(({ id, kind, from, to, fromPrice, toPrice, label }) =>
+              <ReferenceLine key={id} stroke={kind === "measure" ? "#67e8f9" : "#f5bf70"} strokeWidth={2}
+                segment={[{ x: from.date, y: fromPrice }, { x: to.date, y: toPrice }]}
+                label={label ? { value: label, fill: "#e6f1ff", fontSize: 11 } : undefined} />)}
+          {marks.filter(({ kind, from, to }) => kind === "box" && visibleDates.has(from.date) && visibleDates.has(to.date))
+            .map(({ id, from, to, fromPrice, toPrice, label }) => <ReferenceArea key={id} x1={from.date} x2={to.date}
+              y1={fromPrice} y2={toPrice} fill="#67e8f9" fillOpacity={0.14} stroke="#67e8f9"
+              label={label ? { value: label, fill: "#e6f1ff", fontSize: 11 } : undefined} />)}
+          {events.map(({ date, name }) => <ReferenceLine key={`${date}:${name}`} x={date} stroke="#bd9cff" strokeOpacity={0.55}
+            strokeDasharray="3 5" />)}
           {pending && visibleDates.has(pending.date) && <ReferenceLine x={pending.date} stroke="#67e8f9" strokeDasharray="4 3" />}
         </ComposedChart>
       </ResponsiveContainer>
     </div>
   );
+}
+
+function DrawingEditor({ marks, onEdit, onRemove, shown, onToggle }) {
+  return <details className="technicals-indicator-picker">
+    <summary>Drawings ({marks.length})</summary>
+    <div className="technicals-picker-body">
+      <label className="technicals-check"><input type="checkbox" checked={shown} onChange={onToggle} /> Show drawings</label>
+      {[...marks].reverse().map((mark) => <form key={mark.id} className="technicals-anchor" onSubmit={(event) => {
+        event.preventDefault();
+        const fields = new FormData(event.currentTarget);
+        onEdit(mark.id, {
+          label: String(fields.get("label")).trim(),
+          fromPrice: fields.has("from") ? Number(fields.get("from")) : mark.fromPrice,
+          toPrice: fields.has("to") ? Number(fields.get("to")) : mark.toPrice
+        });
+      }}>
+        <strong>{DRAW_TOOLS.find(([key]) => key === mark.kind)?.[1]} · {mark.from.date}{mark.to && ` to ${mark.to.date}`}</strong>
+        <label className="screener-filter"><span>Label</span><input name="label" defaultValue={mark.label} maxLength={36} /></label>
+        {mark.kind !== "vertical" && <label className="screener-filter"><span>Start price</span>
+          <input name="from" type="number" step="any" min="0.00000001" required defaultValue={mark.fromPrice} />
+        </label>}
+        {mark.to && <label className="screener-filter"><span>End price</span>
+          <input name="to" type="number" step="any" min="0.00000001" required defaultValue={mark.toPrice} />
+        </label>}
+        <div className="technicals-actions">
+          <button type="submit">Save drawing</button>
+          <button type="button" onClick={() => onRemove(mark.id)}>Remove</button>
+        </div>
+      </form>)}
+    </div>
+  </details>;
 }
 
 function IndicatorChart({ rows, panel, onPick }) {
@@ -379,10 +437,17 @@ export function Technicals({ apiUrl, initialTicker }) {
   const [replay, setReplay] = useState(null);
   const [playing, setPlaying] = useState(false);
 
-  const [page, setPage] = useState(0);
+  const [viewport, setViewport] = useState(DEFAULT_VIEWPORT);
   const [tool, setTool] = useState(null);
   const [pending, setPending] = useState(null);
   const [marks, setMarks] = useState([]);
+  const [showDrawings, setShowDrawings] = useState(true);
+  const markId = useRef(0);
+  const [comparisons, setComparisons] = useState([]);
+  const [profile, setProfile] = useState(false);
+  const [pattern, setPattern] = useState("");
+  const [strategy, setStrategy] = useState("");
+  const [fundamentals, setFundamentals] = useState({ metricKey: "", period: "quarter" });
   const aggregate = interval === "weekly" || interval === "monthly";
   const sourceInterval = aggregate ? "daily" : interval;
   const intraday = sourceInterval !== "daily";
@@ -426,11 +491,30 @@ export function Technicals({ apiUrl, initialTicker }) {
 
   const history = replay === null ? allRows : allRows.slice(0, replay);
   const inRange = chartDates(history, intraday, range);
-  const pageSize = 360;
-  const end = Math.max(0, inRange.length - page * pageSize);
-  const rows = inRange.slice(Math.max(0, end - pageSize), end);
+  const total = inRange.length;
+  const width = Math.min(viewport.size, total);
+  const offset = Math.min(viewport.offset, total - width);
+  const end = total - offset;
+  const rows = inRange.slice(end - width, end);
+  const resetViewport = useCallback(() => setViewport(DEFAULT_VIEWPORT), []);
+  const moveViewport = useCallback((bars) => {
+    setViewport((current) => {
+      const maxOffset = Math.max(0, total - current.size);
+      return { ...current, offset: clamp(Math.min(current.offset, maxOffset) + bars, 0, maxOffset) };
+    });
+  }, [total]);
+  const zoomViewport = useCallback((factor, anchor) => {
+    if (total < 2) return;
+    setViewport((current) => {
+      const currentWidth = Math.min(current.size, total);
+      const currentOffset = Math.min(current.offset, total - currentWidth);
+      const size = clamp(Math.round(currentWidth * factor), Math.min(total, 8), total);
+      const nextOffset = Math.round(currentOffset + (currentWidth - size) * (1 - anchor));
+      return { size, offset: clamp(nextOffset, 0, total - size) };
+    });
+  }, [total]);
   const last = rows.at(-1);
-  const atLatest = replay === null && page === 0;
+  const atLatest = replay === null && offset === 0;
   const metrics = atLatest ? current?.data?.metrics : null;
   const levels = intraday ? previousSession(history.filter((row) => row.date <= last?.date)) : [];
   const averages = MA.filter(({ key }) => selected.includes(key));
@@ -439,10 +523,13 @@ export function Technicals({ apiUrl, initialTicker }) {
   const studyLines = priceStudies.flatMap((study) =>
     study.lines.map(([key, color, name]) => [key, color, name || study.label]));
   const trend = (average) => !Number.isFinite(average) ? "—" : `${last.close >= average ? "Above" : "Below"} ${usd(average)}`;
-  const visibleMarks = last ? marks.filter(({ from, to }) => (to && to.date > from.date ? to.date : from.date) <= last.date) : [];
+  const visibleMarks = showDrawings && last
+    ? marks.filter(({ from, to }) => (to && to.date > from.date ? to.date : from.date) <= last.date) : [];
   const measured = visibleMarks.findLast(({ kind }) => kind === "measure");
-  const change = measured ? measured.to.close - measured.from.close : null;
+  const change = measured ? measured.toPrice - measured.fromPrice : null;
   const barsBetween = measured ? Math.abs(allRows.indexOf(measured.to) - allRows.indexOf(measured.from)) : null;
+  const matches = candlePatterns(rows, pattern);
+  const report = strategy && last ? backtestCrossovers(rows, ...STRATEGIES[strategy].slice(0, 2)) : null;
   // Measure the selected range even when the chart shows only one page of its bars.
   const first = inRange[0];
   const startPrice = intraday ? first?.open : first?.close;
@@ -457,18 +544,24 @@ export function Technicals({ apiUrl, initialTicker }) {
     setReplay(null);
 
     setPlaying(false);
-    setPage(0);
+    resetViewport();
   }
 
   function anchor(date) {
     const row = rows.find((item) => item.date === date);
     if (!row) return;
-    if (tool !== "level" && !pending) {
+    if (!SINGLE_ANCHOR.has(tool) && !pending) {
       setPending(row);
       return;
     }
     if (pending?.date === date) return;
-    setMarks((items) => [...items, { kind: tool, from: pending || row, to: pending ? row : null }]);
+    const mark = {
+      id: markId.current++, kind: tool, label: "",
+      from: pending || row, fromPrice: (pending || row).close,
+      to: pending ? row : null, toPrice: pending ? row.close : null
+    };
+    setMarks((items) => [...items, mark]);
+    setShowDrawings(true);
     setPending(null);
     setTool(null);
   }
@@ -542,14 +635,14 @@ export function Technicals({ apiUrl, initialTicker }) {
               setInterval("5min");
               resetView();
             } else {
-              setPage(0);
+              resetViewport();
               setPending(null);
             }
             setRange("1 session");
           }}>1D</button>
           {(intraday ? SESSION_RANGES : DAILY_RANGES).map((label) =>
             <button type="button" key={label} aria-pressed={range === label}
-              onClick={() => { setRange(label); setPage(0); setPending(null); }}>{label}</button>)}
+              onClick={() => { setRange(label); resetViewport(); setPending(null); }}>{label}</button>)}
           {intraday && <button type="button" aria-pressed={showLevels}
             onClick={() => setShowLevels(!showLevels)}>Prior session levels</button>}
         </div>
@@ -561,6 +654,16 @@ export function Technicals({ apiUrl, initialTicker }) {
           <button type="button" onClick={() => setRefresh((value) => value + 1)}>Retry</button>
         </div>}
         {!!last && <>
+          <div className="performance-toolbar technicals-viewport">
+            <div className="technicals-actions" role="group" aria-label="Chart zoom and pan">
+              <button type="button" onClick={() => zoomViewport(0.7, 1)} disabled={width <= 8}>Zoom in</button>
+              <button type="button" onClick={() => zoomViewport(1.45, 1)} disabled={width >= total}>Zoom out</button>
+              <button type="button" onClick={() => moveViewport(Math.ceil(width / 4))} disabled={end <= width}>Pan left</button>
+              <button type="button" onClick={() => moveViewport(-Math.ceil(width / 4))} disabled={!offset}>Pan right</button>
+              <button type="button" onClick={resetViewport}>Reset view</button>
+            </div>
+            <small className="technicals-muted">Drag to pan · Ctrl/⌘ + scroll to zoom</small>
+          </div>
           <div className="performance-toolbar technicals-draw-toolbar" role="group" aria-label="Chart tools">
             {DRAW_TOOLS.map(([key, label]) => <button type="button" key={key} aria-pressed={tool === key}
               onClick={() => { setTool(tool === key ? null : key); setPending(null); }}>{label}</button>)}
@@ -583,40 +686,47 @@ export function Technicals({ apiUrl, initialTicker }) {
             </label>
           </div>}
           {measured && <p className="technicals-measure" role="status">
-            {usd(measured.from.close)} to {usd(measured.to.close)} · {change >= 0 ? "+" : "−"}{usd(Math.abs(change))} · {decimal(change / measured.from.close * 100)}% · {barsBetween} bars
+            {usd(measured.fromPrice)} to {usd(measured.toPrice)} · {change >= 0 ? "+" : "−"}{usd(Math.abs(change))} · {decimal(change / measured.fromPrice * 100)}% · {barsBetween} bars
           </p>}
           {(averages.length > 0 || priceStudies.length > 0) && <ul className="technicals-legend" aria-label="Price overlays">
             {[...averages, ...priceStudies].map(({ key, label, color, lines }) => <li key={key}>
               <span style={{ background: color || lines[0][1] }} />{label}
             </li>)}
           </ul>}
-          <PriceChart rows={rows} intraday={intraday} averages={averages} studyLines={studyLines}
-            marks={visibleMarks} pending={pending} onPick={tool ? anchor : undefined}
-            levels={showLevels ? levels : []} style={style} logScale={logScale} />
+          <ChartNavigation onMove={moveViewport} onZoom={zoomViewport} onReset={resetViewport}
+            drawing={Boolean(tool)} moving={width < total}>
+            <PriceChart rows={rows} intraday={intraday} averages={averages} studyLines={studyLines}
+              marks={visibleMarks} pending={pending} onPick={tool ? anchor : undefined}
+              levels={showLevels ? levels : []} style={style} logScale={logScale}
+              events={[...matches.slice(-30), ...(report?.signals || [])]} />
+          </ChartNavigation>
+          {marks.length > 0 && <DrawingEditor marks={marks} shown={showDrawings} onToggle={() => setShowDrawings(!showDrawings)}
+            onEdit={(id, changes) => setMarks((items) => items.map((mark) => mark.id === id ? { ...mark, ...changes } : mark))}
+            onRemove={(id) => setMarks((items) => items.filter((mark) => mark.id !== id))} />}
           {panels.map((panel) => <IndicatorChart key={panel.key} rows={rows} panel={panel} />)}
           <div className="performance-toolbar technicals-history">
             <span>{rows[0].date} to {last.date}{intraday ? " ET · Regular session" : ""}{aggregate ? " · Current period may be partial" : ""}{style === "heikin" ? " · Smoothed candles" : ""}</span>
             <div className="technicals-actions" role="group" aria-label="Chart history and replay">
-              <button type="button" disabled={end <= pageSize || playing} onClick={() => { setPage(page + 1); setPending(null); }}>Older bars</button>
-              <button type="button" disabled={page === 0 || playing} onClick={() => { setPage(page - 1); setPending(null); }}>Newer bars</button>
+              <button type="button" disabled={end <= width || playing} onClick={() => { moveViewport(width); setPending(null); }}>Older bars</button>
+              <button type="button" disabled={!offset || playing} onClick={() => { moveViewport(-width); setPending(null); }}>Newer bars</button>
               {replay === null
                 ? <button type="button" disabled={rows.length < 2} onClick={() => {
                     const start = rows[Math.max(0, rows.length - 16)];
-                    setReplay(allRows.indexOf(start) + 1); setPage(0); setPending(null);
+                    setReplay(allRows.indexOf(start) + 1); resetViewport(); setPending(null);
                   }}>Start replay</button>
                 : <>
                     <button type="button" disabled={replay >= allRows.length} aria-pressed={playing}
-                      onClick={() => { setPlaying(!playing); setPage(0); setPending(null); }}>
+                      onClick={() => { setPlaying(!playing); resetViewport(); setPending(null); }}>
                       {playing ? "Pause replay" : "Play replay"}
                     </button>
                     <button type="button" disabled={replay <= 1 || playing} onClick={() => {
-                      setReplay(replay - 1); setPage(0); setPending(null);
+                      setReplay(replay - 1); resetViewport(); setPending(null);
                     }}>Previous candle</button>
                     <button type="button" disabled={replay >= allRows.length || playing} onClick={() => {
-                      setReplay(replay + 1); setPage(0); setPending(null);
+                      setReplay(replay + 1); resetViewport(); setPending(null);
                     }}>Next candle</button>
                     <button type="button" onClick={() => {
-                      setReplay(null); setPage(0); setPending(null); setPlaying(false);
+                      setReplay(null); resetViewport(); setPending(null); setPlaying(false);
                     }}>Exit replay</button>
                   </>}
             </div>
@@ -628,7 +738,7 @@ export function Technicals({ apiUrl, initialTicker }) {
             const start = allRows.findIndex(({ date }) => date.slice(0, 10) >= replayDate);
             if (start < 0) return;
             setReplay(start + 1);
-            setPage(0);
+            resetViewport();
             setPending(null);
             setPlaying(false);
           }}>
@@ -638,6 +748,40 @@ export function Technicals({ apiUrl, initialTicker }) {
             </label>
             <div className="technicals-actions"><button type="submit">Go to candle</button></div>
           </form>
+        </>}
+        <ComparisonPane apiUrl={apiUrl} symbol={symbol} rows={rows} interval={interval} sourceInterval={sourceInterval}
+          requestJson={getJson} createRequest={registerTimeout} tickers={comparisons} setTickers={setComparisons} />
+        {!!last && <>
+          <details className="technicals-indicator-picker technicals-module">
+            <summary>Strategies, profile &amp; patterns</summary>
+            <div className="technicals-picker-body">
+              <div className="technicals-anchor">
+                <label className="screener-filter"><span>Backtest a strategy</span>
+                  <select value={strategy} onChange={(event) => setStrategy(event.target.value)}>
+                    <option value="">Off</option>
+                    {Object.entries(STRATEGIES).map(([key, [, , label]]) => <option key={key} value={key}>{label}</option>)}
+                  </select>
+                </label>
+                <label className="screener-filter"><span>Highlight candle patterns</span>
+                  <select value={pattern} onChange={(event) => setPattern(event.target.value)}>
+                    <option value="">Off</option><option value="doji">Doji</option>
+                    <option value="engulfing">Engulfing</option><option value="hammer">Hammer shape</option>
+                  </select>
+                </label>
+                <label className="technicals-check"><input type="checkbox" checked={profile}
+                  onChange={(event) => setProfile(event.target.checked)} /> Volume profile</label>
+              </div>
+              {pattern && <div>
+                <p className="technicals-muted">{matches.length} matches in view{matches.length > 30 ? " · 30 most recent marked" : ""}</p>
+                {matches.length > 0 && <ul className="technicals-legend">{matches.slice(-6).reverse().map(({ date, name }) =>
+                  <li key={date}>{date} · {name}</li>)}</ul>}
+              </div>}
+            </div>
+          </details>
+          {report && <StrategyReport report={report} />}
+          {profile && <VolumeProfile rows={rows} />}
+          <FundamentalsPane apiUrl={apiUrl} symbol={symbol} rows={rows} requestJson={getJson} createRequest={registerTimeout}
+            settings={fundamentals} onChange={setFundamentals} />
         </>}
       </ChartWorkspace>
 

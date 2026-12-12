@@ -35,6 +35,30 @@
 .technicals-picker-body fieldset input:disabled + span { opacity: .55; }
 .technicals-picker-body small { display: block; margin-top: 3px; color: #a8b8ca; line-height: 1.4; }
 .technicals-price-chart { height: clamp(310px, 44vw, 640px); }
+.technicals-navigation { cursor: grab; touch-action: pan-y; user-select: none; }
+.technicals-navigation:active { cursor: grabbing; }
+.technicals-navigation.is-drawing { cursor: crosshair; }
+.technicals-navigation:focus-visible { outline: 2px solid #67e8f9; outline-offset: 3px; border-radius: 8px; }
+.technicals .technicals-viewport { gap: 8px 16px; margin-bottom: 8px; }
+.technicals-viewport .technicals-muted { margin: 0; }
+.technicals-module { margin-top: 12px; padding: 12px; border: 1px solid #2a4158; border-radius: 8px; background: #0c1724; }
+.technicals-module.technicals-indicator-picker { padding: 0; }
+.technicals-module h4 { margin: 0 0 6px; }
+.technicals-study-chart { height: clamp(160px, 24vw, 245px); }
+.technicals-muted { color: #a8b8ca; font-size: .8rem; }
+.technicals-check { display: flex; align-items: center; gap: 8px; min-height: 38px; font-size: .84rem; }
+.technicals-check input { accent-color: #36d6a5; }
+.technicals-symbols { display: flex; flex-wrap: wrap; gap: 8px; padding: 0; list-style: none; }
+.technicals-symbols li {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  border: 1px solid #334b62; border-radius: 8px; max-width: 100%; padding: 5px 8px;
+}
+.technicals-symbols small { color: #a8b8ca; }
+.technicals-symbols button { background: none; color: #dbe9fb; padding: 5px; border: 0; cursor: pointer; }
+.technicals-profile { padding: 0; margin: 8px 0 0; list-style: none; font-size: .8rem; }
+.technicals-profile li { display: grid; grid-template-columns: minmax(110px, auto) 1fr 55px; gap: 8px; align-items: center; }
+.technicals-profile li meter { width: 100%; height: 12px; accent-color: #36d6a5; }
+.technicals-profile li strong { text-align: right; }
 .technicals-drawing { cursor: crosshair; }
 .technicals-legend { margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 14px; list-style: none; color: #a8b8ca; font-size: .78rem; }
 .technicals-legend li { display: flex; align-items: center; gap: 5px; }

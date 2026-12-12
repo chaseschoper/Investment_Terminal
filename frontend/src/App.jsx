@@ -9623,14 +9623,12 @@ const getDcfAdvancedRowId = (row, index = 0) =>
   String(row?.year || row?.date || `row-${index}`);
 
 const updateDcfAdvancedEdit = (key, value) => {
-  if (!dcfAdvancedSelectedYear) return;
-  const nextValue = value === "" ? "" : Number(value);
-  if (nextValue !== "" && !Number.isFinite(nextValue)) return;
+  if (!dcfAdvancedSelectedBaseId) return;
   setDcfAdvancedEdits((current) => ({
     ...current,
-    [dcfAdvancedSelectedYear]: {
-      ...(current[dcfAdvancedSelectedYear] || {}),
-      [key]: nextValue
+    [dcfAdvancedSelectedBaseId]: {
+      ...(current[dcfAdvancedSelectedBaseId] || {}),
+      [key]: value
     }
   }));
 };
@@ -9643,7 +9641,10 @@ const dcfAdvancedSelectedRow = dcfAdvancedRows.find((row, index) =>
 const dcfAdvancedSelectedBaseId = dcfAdvancedRows.reduce((match, row, index) =>
   row === dcfAdvancedSelectedRow ? getDcfAdvancedRowId(row, index) : match
 , dcfAdvancedSelectedYear);
-const dcfAdvancedSelectedEdits = dcfAdvancedEdits[dcfAdvancedSelectedBaseId] || {};
+const dcfAdvancedDrafts = dcfAdvancedEdits[dcfAdvancedSelectedBaseId] || {};
+const dcfAdvancedSelectedEdits = Object.fromEntries(Object.entries(dcfAdvancedDrafts)
+  .filter(([, value]) => /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(value) && Number.isFinite(Number(value)))
+  .map(([key, value]) => [key, Number(value)]));
 const dcfAdvancedEditedRow = dcfAdvancedSelectedRow
   ? { ...dcfAdvancedSelectedRow, ...dcfAdvancedSelectedEdits }
   : null;
@@ -14426,17 +14427,21 @@ return (
                   {dcfAdvancedDetailKeys.map((key) => (
                     <div key={key}>
                       <span>{humanizeDcfField(key)}</span>
-                      {isNumber(dcfAdvancedEditedRow[key]) ? (
+                      {isNumber(dcfAdvancedSelectedRow[key]) ? (
                         <input
-                          type="number"
-                          value={dcfAdvancedEditedRow[key]}
+                          type="text"
+                          inputMode="decimal"
+                          value={dcfAdvancedDrafts[key] ?? dcfAdvancedSelectedRow[key]}
                           onChange={(event) => updateDcfAdvancedEdit(key, event.target.value)}
                           aria-label={humanizeDcfField(key)}
+                          aria-invalid={Boolean(dcfAdvancedDrafts[key]?.trim()) &&
+                            !Object.hasOwn(dcfAdvancedSelectedEdits, key)}
                         />
                       ) : (
                         <strong>{formatDcfAdvancedValue(key, dcfAdvancedEditedRow[key])}</strong>
                       )}
-                      {isNumber(dcfAdvancedEditedRow[key]) && (
+                      {isNumber(dcfAdvancedSelectedRow[key]) &&
+                        (dcfAdvancedDrafts[key] === undefined || Object.hasOwn(dcfAdvancedSelectedEdits, key)) && (
                         <small>{formatDcfAdvancedValue(key, dcfAdvancedEditedRow[key])}</small>
                       )}
                     </div>
