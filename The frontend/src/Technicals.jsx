@@ -5,7 +5,7 @@ import {
   Tooltip, XAxis, YAxis
 } from "recharts";
 import { aggregateCandles, backtestCrossovers, candlePatterns, extraStudies, PANELS, PRICE_STUDIES } from "./TechnicalStudies.js";
-import { ChartNavigation, ComparisonPane, FundamentalsPane, StrategyReport, VolumeProfile } from "./TechnicalWorkspace.jsx";
+import { ChartNavigation, ComparisonPane, StrategyReport, VolumeProfile } from "./TechnicalWorkspace.jsx";
 import "./PerformanceLab.css";
 import "./Technicals.css";
 
@@ -447,7 +447,6 @@ export function Technicals({ apiUrl, initialTicker }) {
   const [profile, setProfile] = useState(false);
   const [pattern, setPattern] = useState("");
   const [strategy, setStrategy] = useState("");
-  const [fundamentals, setFundamentals] = useState({ metricKey: "", period: "quarter" });
   const aggregate = interval === "weekly" || interval === "monthly";
   const sourceInterval = aggregate ? "daily" : interval;
   const intraday = sourceInterval !== "daily";
@@ -780,8 +779,6 @@ export function Technicals({ apiUrl, initialTicker }) {
           </details>
           {report && <StrategyReport report={report} />}
           {profile && <VolumeProfile rows={rows} />}
-          <FundamentalsPane apiUrl={apiUrl} symbol={symbol} rows={rows} requestJson={getJson} createRequest={registerTimeout}
-            settings={fundamentals} onChange={setFundamentals} />
         </>}
       </ChartWorkspace>
 

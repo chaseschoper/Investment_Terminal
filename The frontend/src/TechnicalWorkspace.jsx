@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  Bar, CartesianGrid, ComposedChart, Line, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis
+  CartesianGrid, ComposedChart, Line, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis
 } from "recharts";
 import { aggregateCandles, comparePriceHistory, visibleVolumeProfile } from "./TechnicalStudies.js";
 
@@ -27,9 +27,8 @@ function useStudyData(url, requestJson, createRequest) {
       .then((data) => {
         if (!active) return;
         const next = { url, data };
-        const ttl = url.includes("/api/financial-statements/") ? 300000 : 60000;
         studyCache.delete(url);
-        studyCache.set(url, { result: next, expiresAt: Date.now() + ttl });
+        studyCache.set(url, { result: next, expiresAt: Date.now() + 60000 });
         if (studyCache.size > 24) studyCache.delete(studyCache.keys().next().value);
         setResult(next);
       })
@@ -216,94 +215,5 @@ export function VolumeProfile({ rows }) {
       <li key={low}><span>{currency(low)}–{currency(high)}</span>
         <meter min={0} max={max} value={volume} aria-label={`Volume from ${currency(low)} to ${currency(high)}`} />
         <strong>{compact.format(volume)}</strong></li>)}</ul> : <p>Volume is unavailable for these bars.</p>}
-  </section>;
-}
-
-const FUNDAMENTALS = [
-  ["income", "revenue", "Revenue"],
-  ["income", "grossProfit", "Gross profit"],
-  ["income", "operatingIncome", "Operating income"],
-  ["income", "netIncome", "Net income"],
-  ["income", "epsDiluted", "Diluted EPS", true],
-  ["income", "ebitda", "EBITDA"],
-  ["balance", "cashAndCashEquivalents", "Cash and equivalents"],
-  ["balance", "totalAssets", "Total assets"],
-  ["balance", "totalDebt", "Total debt"],
-  ["balance", "netDebt", "Net debt"],
-  ["cashflow", "operatingCashFlow", "Operating cash flow"],
-  ["cashflow", "freeCashFlow", "Free cash flow"],
-  ["cashflow", "capitalExpenditure", "Capital expenditures"]
-];
-
-function StatementChart({ apiUrl, symbol, period, metric, rows, requestJson, createRequest }) {
-  const [statement, key, label, perShare] = metric;
-  const [retry, setRetry] = useState(0);
-  const sourcePeriod = period === "annual" ? "annual" : "quarter";
-  const url = `${apiUrl}/api/financial-statements/${encodeURIComponent(symbol)}?statement=${statement}&period=${sourcePeriod}&limit=${sourcePeriod === "quarter" ? 24 : 8}&retry=${retry}`;
-  const result = useStudyData(url, requestJson, createRequest);
-  if (!result) return <p className="technicals-muted" role="status">Loading {symbol} fundamentals…</p>;
-  if (result.error) return <div className="technicals-actions">
-    <p role="status">Couldn’t load {symbol} fundamentals.</p>
-    <button type="button" onClick={() => setRetry((value) => value + 1)}>Retry</button>
-  </div>;
-  const values = result.data.rows?.find((item) => item.key === key)?.values || [];
-  const firstDate = rows[0]?.date.slice(0, 10);
-  const lastDate = rows.at(-1)?.date.slice(0, 10);
-  const fiscalRows = (result.data.periods || []).map(({ date, currency: unit }, index) => ({
-    date, unit, value: values[index]
-  })).filter(({ date }) => date).sort((a, b) => a.date.localeCompare(b.date));
-  const plotted = (period === "ttm" ? fiscalRows.flatMap((row, index) => {
-    if (index < 3) return [];
-    const quarters = fiscalRows.slice(index - 3, index + 1);
-    if (!quarters.every(({ value, unit }, i) => {
-      const gap = i ? (Date.parse(quarters[i].date) - Date.parse(quarters[i - 1].date)) / 86400000 : 90;
-      return unit === row.unit && Number.isFinite(value) && gap >= 60 && gap <= 120;
-    })) return [];
-    return [{ ...row, value: quarters.reduce((sum, quarter) => sum + quarter.value, 0) }];
-  }) : fiscalRows).filter(({ date, value }) => date >= firstDate && date <= lastDate && Number.isFinite(value));
-  const units = [...new Set(plotted.map(({ unit }) => unit))];
-  const format = (value) => perShare ? value.toFixed(2) : compact.format(value);
-  return <section className="technicals-indicator">
-    <h4>{symbol} · {label}{units.length === 1 && units[0] ? ` · ${units[0]}` : ""}</h4>
-    <p className="technicals-muted">{period === "ttm" ? "Trailing four quarters, shown at the most recent fiscal quarter end."
-      : "Fiscal period ends within the visible chart dates."}</p>
-    {!plotted.length ? <p>No {label.toLowerCase()} data in this view. Try a wider date range or change the reporting period.</p>
-      : units.filter(Boolean).length > 1 ? <p>This view contains multiple reporting currencies. Narrow the chart dates to compare like values.</p>
-        : <div className="technicals-study-chart">
-          <ResponsiveContainer width="100%" height="100%">
-            <ComposedChart data={plotted} margin={{ top: 8, right: 12, bottom: 0, left: 2 }}>
-              <CartesianGrid vertical={false} stroke="#263849" strokeDasharray="4 5" />
-              <XAxis dataKey="date" minTickGap={25} />
-              <YAxis width={73} tickFormatter={format} />
-              <Tooltip formatter={format} contentStyle={tooltipStyle} />
-              <Bar dataKey="value" name={label} fill="#67c5d1" isAnimationActive={false} maxBarSize={45} />
-            </ComposedChart>
-          </ResponsiveContainer>
-        </div>}
-  </section>;
-}
-
-export function FundamentalsPane({ apiUrl, symbol, rows, requestJson, createRequest, settings, onChange }) {
-  const { metricKey, period } = settings;
-  const metric = FUNDAMENTALS.find(([, key]) => key === metricKey);
-  const canUseTtm = metric && metric[0] !== "balance" && !metric[3];
-  const displayPeriod = period === "ttm" && !canUseTtm ? "quarter" : period;
-  return <section className="technicals-module">
-    <div className="technicals-anchor">
-      <label className="screener-filter"><span>Add company fundamentals</span>
-        <select value={metricKey} onChange={(event) => onChange({ metricKey: event.target.value, period })}>
-          <option value="">Off</option>
-          {FUNDAMENTALS.map(([, key, label]) => <option key={key} value={key}>{label}</option>)}
-        </select>
-      </label>
-      {metric && <label className="screener-filter"><span>Reporting period</span>
-        <select value={displayPeriod} onChange={(event) => onChange({ metricKey, period: event.target.value })}>
-          <option value="quarter">Quarterly</option><option value="annual">Annual</option>
-          {canUseTtm && <option value="ttm">Trailing 12 months</option>}
-        </select>
-      </label>}
-    </div>
-    {metric && <StatementChart apiUrl={apiUrl} symbol={symbol} period={displayPeriod} metric={metric} rows={rows}
-      requestJson={requestJson} createRequest={createRequest} />}
   </section>;
 }
