@@ -22,7 +22,7 @@ const INTERVALS = [
   ["5min", "5 minutes"], ["15min", "15 minutes"], ["30min", "30 minutes"],
   ["1hour", "1 hour"], ["4hour", "4 hours"]
 ];
-const DAILY_RANGES = ["1M", "3M", "6M", "YTD", "1Y", "3Y", "All"];
+const DAILY_RANGES = ["1W", "1M", "3M", "6M", "YTD", "1Y", "3Y", "All"];
 const SESSION_RANGES = ["5 sessions", "10 sessions", "All"];
 const DRAW_TOOLS = [
   ["level", "Price level"], ["vertical", "Date marker"], ["trend", "Trendline"], ["fib", "Fibonacci"],
@@ -180,6 +180,8 @@ function chartDates(rows, intraday, range) {
   const cutoff = new Date(rows.at(-1).date + "T00:00:00Z");
   if (range === "YTD") {
     cutoff.setUTCMonth(0, 1);
+  } else if (range === "1W") {
+    cutoff.setUTCDate(cutoff.getUTCDate() - 7);
   } else {
     const months = parseInt(range, 10) * (range.endsWith("Y") ? 12 : 1);
     const day = cutoff.getUTCDate();
@@ -546,6 +548,16 @@ export function Technicals({ apiUrl, initialTicker }) {
     resetViewport();
   }
 
+  function selectRange(nextRange, nextInterval = interval, fullRange = false) {
+    if (nextInterval !== interval) {
+      setInterval(nextInterval);
+      resetView();
+    }
+    setRange(nextRange);
+    setViewport(fullRange ? { size: Infinity, offset: 0 } : DEFAULT_VIEWPORT);
+    setPending(null);
+  }
+
   function anchor(date) {
     const row = rows.find((item) => item.date === date);
     if (!row) return;
@@ -629,19 +641,11 @@ export function Technicals({ apiUrl, initialTicker }) {
         </div>
 
         <div className="performance-toolbar technicals-ranges" role="group" aria-label="Chart range">
-          <button type="button" aria-pressed={intraday && range === "1 session"} onClick={() => {
-            if (!intraday) {
-              setInterval("5min");
-              resetView();
-            } else {
-              resetViewport();
-              setPending(null);
-            }
-            setRange("1 session");
-          }}>1D</button>
+          <button type="button" aria-pressed={intraday && range === "1 session"}
+            onClick={() => selectRange("1 session", intraday ? interval : "5min")}>1D</button>
           {(intraday ? SESSION_RANGES : DAILY_RANGES).map((label) =>
             <button type="button" key={label} aria-pressed={range === label}
-              onClick={() => { setRange(label); resetViewport(); setPending(null); }}>{label}</button>)}
+              onClick={() => selectRange(label)}>{label}</button>)}
           {intraday && <button type="button" aria-pressed={showLevels}
             onClick={() => setShowLevels(!showLevels)}>Prior session levels</button>}
         </div>
@@ -730,7 +734,7 @@ export function Technicals({ apiUrl, initialTicker }) {
                   </>}
             </div>
           </div>
-          <form key={`${symbol}:${interval}`} className="technicals-anchor" onSubmit={(event) => {
+          <form key={`${symbol}:${interval}`} className="technicals-anchor technicals-inline-form" onSubmit={(event) => {
             event.preventDefault();
             const replayDate = new FormData(event.currentTarget).get("replayDate");
             if (!replayDate) return;
@@ -749,7 +753,16 @@ export function Technicals({ apiUrl, initialTicker }) {
           </form>
         </>}
         <ComparisonPane apiUrl={apiUrl} symbol={symbol} rows={rows} interval={interval} sourceInterval={sourceInterval}
-          requestJson={getJson} createRequest={registerTimeout} tickers={comparisons} setTickers={setComparisons} />
+          requestJson={getJson} createRequest={registerTimeout} tickers={comparisons} setTickers={setComparisons}>
+          <div className="performance-toolbar technicals-ranges" role="group" aria-label="Comparison range">
+            <button type="button" aria-pressed={intraday && range === "1 session"}
+              onClick={() => selectRange("1 session", "5min", true)}>1D</button>
+            {DAILY_RANGES.map((option) => (
+              <button type="button" key={option} aria-pressed={!intraday && range === option}
+                onClick={() => selectRange(option, "daily", true)}>{option === "All" ? "Max" : option}</button>
+            ))}
+          </div>
+        </ComparisonPane>
         {!!last && <>
           <details className="technicals-indicator-picker technicals-module">
             <summary>Strategies, profile &amp; patterns</summary>

@@ -111,7 +111,7 @@ function ComparisonLoader({ symbol, interval, sourceInterval, apiUrl, requestJso
   return null;
 }
 
-export function ComparisonPane({ apiUrl, symbol, rows, interval, sourceInterval, requestJson, createRequest, tickers, setTickers }) {
+export function ComparisonPane({ apiUrl, symbol, rows, interval, sourceInterval, requestJson, createRequest, tickers, setTickers, children }) {
   const [input, setInput] = useState("");
   const [message, setMessage] = useState("");
   const [data, setData] = useState({});
@@ -122,7 +122,7 @@ export function ComparisonPane({ apiUrl, symbol, rows, interval, sourceInterval,
   });
   const { rows: compared, symbols: matched } = comparePriceHistory(rows, entries.filter(({ candles }) => candles?.length));
   return <section className="technicals-module">
-    <form className="technicals-anchor" onSubmit={(event) => {
+    <form className="technicals-anchor technicals-inline-form" onSubmit={(event) => {
       event.preventDefault();
       const requested = input.trim().toUpperCase().split(/[\s,]+/).filter(Boolean);
       if (!requested.length || !requested.every((ticker) => /^[A-Z0-9][A-Z0-9.-]{0,11}$/.test(ticker))) {
@@ -143,6 +143,7 @@ export function ComparisonPane({ apiUrl, symbol, rows, interval, sourceInterval,
       </label>
       <div className="technicals-actions"><button type="submit">Add symbols</button></div>
     </form>
+    {children}
     {message && <p className="technicals-muted" role="status">{message}</p>}
     {entries.length > 0 && <ul className="technicals-symbols" aria-label="Comparison symbols">
       {entries.map((entry) => <li key={entry.symbol}>

@@ -64,6 +64,23 @@
 .technicals-legend li { display: flex; align-items: center; gap: 5px; }
 .technicals-legend li span { width: 10px; height: 3px; border-radius: 2px; }
 .technicals-anchor { align-items: center; margin-bottom: 6px; }
+.technicals .technicals-inline-form {
+  display: grid;
+  grid-template-columns: minmax(0, 260px) max-content;
+  align-items: end;
+  justify-content: start;
+  margin-top: 12px;
+}
+.technicals .technicals-inline-form .screener-filter input,
+.technicals .technicals-inline-form .technicals-actions button {
+  box-sizing: border-box;
+  min-width: 0;
+  height: 44px;
+}
+.technicals .technicals-inline-form .screener-filter input {
+  font-size: max(1rem, 16px);
+}
+.technicals-inline-form input[type="date"]::-webkit-date-and-time-value { text-align: left; }
 .technicals .technicals-measure { color: #7ce4ee; margin: 6px 0 0; }
 .technicals-portal { position: fixed; z-index: 10000; inset: 0; padding: 0; }
 .technicals-focus { height: 100%; box-sizing: border-box; overflow: auto; margin: 0; border-radius: 0; background: #0c1622; }
@@ -76,6 +93,8 @@
   .technicals-toolbar h3 { flex-basis: 100%; }
   .technicals-picker-body { gap: 8px; }
   .technicals .technicals-history { align-items: flex-start; }
+  .technicals .technicals-inline-form { grid-template-columns: minmax(0, 1fr) max-content; }
+  .technicals .technicals-ranges button { min-height: 44px; }
 }
 .technicals-indicator { border-top: 1px solid #263a4e; margin-top: 8px; padding-top: 12px; }
 .technicals-indicator h4 { margin: 0 0 6px; }
