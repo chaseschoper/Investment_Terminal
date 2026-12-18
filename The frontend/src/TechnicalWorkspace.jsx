@@ -5,6 +5,7 @@ import {
 import { aggregateCandles, comparePriceHistory, visibleVolumeProfile } from "./TechnicalStudies.js";
 
 const COLORS = ["#67e8f9", "#f5bf70", "#c4a9ff", "#fb97a9"];
+const COMPARISON_CONCURRENCY = 3;
 const PRIMARY = "#36d6a5";
 const percent = (value) => `${value > 0 ? "+" : ""}${value.toFixed(2)}%`;
 const currency = (value) => "$" + value.toLocaleString("en-US", { maximumFractionDigits: 2, minimumFractionDigits: 2 });
@@ -118,8 +119,10 @@ export function ComparisonPane({ apiUrl, symbol, rows, interval, sourceInterval,
   const entries = tickers.filter((ticker) => ticker !== symbol).map((ticker, index) => {
     const result = data[ticker];
     const current = result?.interval === interval && result.apiUrl === apiUrl ? result : null;
-    return { symbol: ticker, color: COLORS[index], ...current };
+    return { symbol: ticker, color: COLORS[index] ?? `hsl(${(index * 137.508) % 360} 78% 69%)`, ...current };
   });
+  const pending = entries.filter(({ candles }) => !candles);
+  const loading = new Set(pending.slice(0, COMPARISON_CONCURRENCY).map(({ symbol }) => symbol));
   const { rows: compared, symbols: matched } = comparePriceHistory(rows, entries.filter(({ candles }) => candles?.length));
   return <section className="technicals-module">
     <form className="technicals-anchor technicals-inline-form" onSubmit={(event) => {
@@ -130,16 +133,12 @@ export function ComparisonPane({ apiUrl, symbol, rows, interval, sourceInterval,
         return;
       }
       const next = [...new Set([...tickers, ...requested])].filter((ticker) => ticker !== symbol);
-      if (next.length > COLORS.length) {
-        setMessage("You can compare up to four additional symbols.");
-        return;
-      }
       setTickers(next);
       setInput("");
       setMessage("");
     }}>
       <label className="screener-filter"><span>Compare stocks and ETFs</span>
-        <input value={input} onChange={(event) => setInput(event.target.value)} placeholder="SPY, QQQ, AMD" maxLength={60} />
+        <input value={input} onChange={(event) => setInput(event.target.value)} placeholder="SPY, QQQ, AMD" />
       </label>
       <div className="technicals-actions"><button type="submit">Add symbols</button></div>
     </form>
@@ -147,11 +146,11 @@ export function ComparisonPane({ apiUrl, symbol, rows, interval, sourceInterval,
     {message && <p className="technicals-muted" role="status">{message}</p>}
     {entries.length > 0 && <ul className="technicals-symbols" aria-label="Comparison symbols">
       {entries.map((entry) => <li key={entry.symbol}>
-        <ComparisonLoader symbol={entry.symbol} apiUrl={apiUrl} interval={interval} sourceInterval={sourceInterval}
-          requestJson={requestJson} createRequest={createRequest} onResult={setData} />
+        {loading.has(entry.symbol) && <ComparisonLoader symbol={entry.symbol} apiUrl={apiUrl} interval={interval}
+          sourceInterval={sourceInterval} requestJson={requestJson} createRequest={createRequest} onResult={setData} />}
         <span style={{ color: entry.color }}><strong>{entry.symbol}</strong></span>
         {entry.error ? <small>Unavailable for this interval</small>
-          : !entry.candles ? <small>Loading…</small>
+          : !entry.candles ? <small>{loading.has(entry.symbol) ? "Loading…" : "Queued"}</small>
             : !matched.includes(entry.symbol) ? <small>No shared bars in view</small> : null}
         <button type="button" aria-label={`Remove ${entry.symbol} comparison`} onClick={() => {
           setTickers((current) => current.filter((ticker) => ticker !== entry.symbol));

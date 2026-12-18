@@ -5,7 +5,9 @@ import {
 import "./PerformanceLab.css";
 
 const STARTING_VALUE = 10000;
+const HISTORY_BATCH_SIZE = 4;
 const COLORS = ["#36dfbd", "#67aaff", "#f5bd68", "#bd9cff"];
+const seriesColor = (index) => COLORS[index] ?? `hsl(${(index * 137.508) % 360} 78% 69%)`;
 const money = new Intl.NumberFormat("en-US", {
   style: "currency", currency: "USD", maximumFractionDigits: 0
 });
@@ -74,37 +76,41 @@ export default function PerformanceLab({ apiUrl }) {
 
   useEffect(() => {
     const controller = new AbortController();
-    const timeout = window.setTimeout(() => controller.abort(), 9500);
-    let active = true;
-    const params = new URLSearchParams({
-      symbols: [...request.stocks, request.benchmark].join(","), mode: request.mode
-    });
+    const symbols = [request.benchmark, ...request.stocks];
 
     async function loadHistory() {
-      try {
-        const response = await fetch(apiUrl + "/api/performance-history?" + params, { signal: controller.signal });
-        if (!response.ok) throw new Error("History request failed");
-        const { histories } = await response.json();
-        if (active) setResult({ request, histories: histories || {} });
-      } catch {
-        if (active) setResult({ request, error: "Couldn’t load price history. Try running the comparison again." });
-      } finally {
-        window.clearTimeout(timeout);
+      const histories = {};
+      let successfulBatches = 0;
+      for (let offset = 0; offset < symbols.length; offset += HISTORY_BATCH_SIZE) {
+        const batch = symbols.slice(offset, offset + HISTORY_BATCH_SIZE);
+        const params = new URLSearchParams({ symbols: batch.join(","), mode: request.mode });
+        const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(9500)]);
+        try {
+          const response = await fetch(apiUrl + "/api/performance-history?" + params, { signal });
+          if (!response.ok) throw new Error("History request failed");
+          const data = await response.json();
+          Object.assign(histories, data.histories);
+          successfulBatches++;
+        } catch {
+          // Continue loading the other batches if this one failed or timed out.
+        }
+        if (controller.signal.aborted) return;
+        const processed = offset + batch.length;
+        if (processed < symbols.length) setResult({ request, processed });
       }
+      setResult(successfulBatches
+        ? { request, histories }
+        : { request, error: "Couldn’t load price history. Try running the comparison again." });
     }
     loadHistory();
-    return () => {
-      active = false;
-      window.clearTimeout(timeout);
-      controller.abort();
-    };
+    return () => controller.abort();
   }, [apiUrl, request]);
 
   function runComparison(event) {
     event.preventDefault();
     const stocks = [...new Set(tickers.toUpperCase().split(/[,\s]+/).filter(Boolean))];
-    if (!stocks.length || stocks.length > 3 || stocks.some((symbol) => !/^[A-Z0-9][A-Z0-9.-]{0,11}$/.test(symbol))) {
-      setValidation("Enter one to three U.S. stock or ETF tickers.");
+    if (!stocks.length || stocks.some((symbol) => !/^[A-Z0-9][A-Z0-9.-]{0,11}$/.test(symbol))) {
+      setValidation("Enter valid U.S. stock or ETF tickers separated by commas.");
       return;
     }
     const distinctStocks = stocks.filter((symbol) => symbol !== benchmark);
@@ -143,7 +149,7 @@ export default function PerformanceLab({ apiUrl }) {
         <label className="screener-filter">
           <span>Stocks or ETFs</span>
           <input value={tickers} onChange={(event) => setTickers(event.target.value)}
-            placeholder="AAPL, MSFT, NVDA" autoComplete="off" maxLength={60} />
+            placeholder="AAPL, MSFT, NVDA" autoComplete="off" />
         </label>
         <label className="screener-filter">
           <span>Benchmark</span>
@@ -174,7 +180,9 @@ export default function PerformanceLab({ apiUrl }) {
         </div>
       </div>
 
-      {!current && <p className="performance-notice" role="status">Loading daily price history…</p>}
+      {(!current || current.processed) && <p className="performance-notice" role="status">
+        Loading daily price history… {current?.processed ? `${current.processed} of ${request.stocks.length + 1} symbols checked` : ""}
+      </p>}
       {current?.error && <p className="performance-notice" role="status">{current.error}</p>}
       {current?.histories && missing.length > 0 && (
         <p className="performance-notice" role="status">Daily history unavailable for {missing.join(", ")}.</p>
@@ -192,7 +200,7 @@ export default function PerformanceLab({ apiUrl }) {
             {symbols.map((symbol, index) => {
               const change = (performance.ending[index] / STARTING_VALUE - 1) * 100;
               return (
-                <article key={symbol} style={{ "--series": COLORS[index] }}>
+                <article key={symbol} style={{ "--series": seriesColor(index) }}>
                   <div className="performance-symbol">{symbol}{symbol === request.benchmark && <small>Benchmark</small>}</div>
                   <strong>{money.format(performance.ending[index])}</strong>
                   <dl>
@@ -225,7 +233,7 @@ export default function PerformanceLab({ apiUrl }) {
                     contentStyle={{ background: "#101c29", border: "1px solid #334b62", borderRadius: 8 }} />
                   <Legend />
                   {symbols.map((symbol, index) => (
-                    <Line key={symbol} name={symbol} stroke={COLORS[index]} dot={false}
+                    <Line key={symbol} name={symbol} stroke={seriesColor(index)} dot={false}
                       strokeDasharray={symbol === request.benchmark ? "6 4" : undefined}
                       strokeWidth={2} isAnimationActive={false}
                       dataKey={(point) => (isDrawdown ? point.drawdowns : point.values)[index]} />
