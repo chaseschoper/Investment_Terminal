@@ -14,6 +14,7 @@ const OpenAI = require("openai");
 const { PDFParse } = require("pdf-parse");
 const crypto = require("crypto");
 const { registerInstitutionalHoldings } = require("./institutionalHoldings");
+const { registerEarningsWebcasts } = require("./earningsWebcasts");
 
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
@@ -21848,6 +21849,8 @@ app.get("/api/calendar-events", async (req, res) => {
     });
   }
 });
+
+registerEarningsWebcasts(app);
 
 app.get("/api/live-earnings/:symbol", async (req, res) => {
   const symbol = String(req.params.symbol || "").trim().toUpperCase();
