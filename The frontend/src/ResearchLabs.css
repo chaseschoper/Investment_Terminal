@@ -14,39 +14,6 @@
 .research-lab-summary .screener-filter { max-width: 180px; }
 .research-lab td small { display: block; }
 .research-lab .performance-toolbar a { color: #67e8f9; }
-.earnings-webcasts-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
-.earnings-webcasts-header h3, .earnings-webcasts-header p, .earnings-webcasts-header .performance-toolbar { margin: 0; }
-.earnings-webcasts-header p { margin-top: 5px; }
-.earnings-webcasts-filter { max-width: 290px; margin: 16px 0 8px; }
-.earnings-webcasts-filter input { box-sizing: border-box; }
-.earnings-webcasts-list { list-style: none; margin: 0; padding: 0; }
-.earnings-webcasts-list li {
-  display: grid;
-  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr) auto;
-  gap: 12px 20px;
-  align-items: center;
-  padding: 14px 0;
-  border-bottom: 1px solid #263849;
-}
-.earnings-webcasts-list li:last-child { border-bottom: 0; }
-.earnings-webcasts-company span { margin-left: 6px; color: #c7d7e7; font-weight: 600; }
-.earnings-webcasts-list small { display: block; margin-top: 4px; }
-.earnings-webcasts-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
-.earnings-webcasts-actions a { color: #67e8f9; }
-.earnings-webcasts-actions a:first-child {
-  display: inline-flex;
-  min-height: 42px;
-  align-items: center;
-  border: 1px solid #367579;
-  border-radius: 8px;
-  padding: 0 10px;
-  background: #123034;
-}
-@media (max-width: 700px) {
-  .earnings-webcasts-list li { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .earnings-webcasts-actions { grid-column: 1 / -1; }
-}
 @media (max-width: 480px) {
   .research-lab .research-lab-search { grid-template-columns: minmax(0, 1fr); justify-content: stretch; }
-  .earnings-webcasts-list li { grid-template-columns: minmax(0, 1fr); }
 }

@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { EarningsWebcasts } from "./EarningsWebcasts";
 import "./PerformanceLab.css";
 import "./ResearchLabs.css";
 
@@ -129,7 +128,6 @@ export function ResearchLab({ apiUrl, kind }) {
             : "Compare reported EPS and revenue with analyst estimates, then see how the stock moved around each release."}</p>
         </div>
       </header>
-      {!dividend && <EarningsWebcasts apiUrl={apiUrl} />}
       <form className="financial-statement-toolbar research-lab-search" onSubmit={(event) => {
         event.preventDefault();
         const symbol = ticker.trim().toUpperCase();
