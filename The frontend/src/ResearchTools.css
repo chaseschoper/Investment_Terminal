@@ -45,7 +45,6 @@
   color: #eef6ff;
   font: inherit;
 }
-.thesis-filter { grid-column: 1 / -1; grid-row: 1; }
 .thesis-note-input { grid-column: 1 / -1; }
 .research-form textarea { resize: vertical; }
 .research-result-header {
@@ -57,7 +56,7 @@
   margin: 18px 0 12px;
 }
 .research-result-header > :is(h3,p) { margin: 0; }
-.return-cards, .thesis-grid, .guidance-grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); }
+.return-cards, .thesis-grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); }
 .research-card {
   min-width: 0;
   border: 1px solid #2b4056;
@@ -88,23 +87,10 @@
 .research-method summary { width: fit-content; color: #9cd4f6; cursor: pointer; font-size: .9rem; }
 .research-method p { margin-bottom: 0; }
 .thesis-note { color: #acc2d7; white-space: pre-wrap; }
-.guidance-search { grid-template-columns: minmax(0, 245px) auto; width: fit-content; max-width: 100%; margin: 0 0 18px; }
-.guidance-header { margin-top: 0; }
-.guidance-header p { margin: 4px 0; }
-.guidance-counts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
-.guidance-counts div { padding: 9px 12px; border-radius: 8px; background: #0a1522; }
-.guidance-counts dt { color: var(--perf-muted); font-size: .82rem; }
-.guidance-counts dd { margin: 3px 0 0; font-size: 1.4rem; font-weight: 750; }
-.guidance-actuals { margin-top: 20px; }
-.guidance-actuals h4 { margin: 0; }
-.guidance-actuals p { margin: 8px 0 0; font-size: .82rem; }
-.guidance-timeline { display: grid; gap: 8px; padding: 0; list-style: none; margin-bottom: 0; }
-.guidance-timeline li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; font-size: .8rem; color: var(--perf-muted); }
-.guidance-timeline a, .research-result-header a:not(.research-button) { color: #91ccff; }
+.research-result-header a:not(.research-button) { color: #91ccff; }
 @media (max-width: 700px) {
   .research-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 380px) {
   .return-step { grid-template-columns: 68px minmax(0, 1fr) 69px; gap: 5px; font-size: .75rem; }
-  .guidance-counts div { padding: 8px; }
 }

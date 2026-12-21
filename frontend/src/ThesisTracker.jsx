@@ -115,7 +115,6 @@ function SavedRules({ apiUrl, token, onSignIn }) {
   const [catalog, setCatalog] = useState(null);
   const [catalogFailed, setCatalogFailed] = useState(false);
   const [catalogVersion, setCatalogVersion] = useState(0);
-  const [metricSearch, setMetricSearch] = useState("");
   const [form, setForm] = useState(EMPTY_RULE);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
@@ -124,11 +123,9 @@ function SavedRules({ apiUrl, token, onSignIn }) {
     ({ id, ...descriptor, group: "Quarterly metrics" }));
   const metrics = new Map(definitions.map((metric) => [metric.id, metric]));
   const getMetric = (id) => metrics.get(id) || { id, label: id, unit: "" };
-  const filtered = definitions.filter((metric) => metric.id === form.metric ||
-    `${metric.label} ${metric.group}`.toLowerCase().includes(metricSearch.trim().toLowerCase()));
-  if (!metrics.has(form.metric)) filtered.push({ ...getMetric(form.metric), group: "Saved metric" });
+  const options = metrics.has(form.metric) ? definitions : [...definitions, { ...getMetric(form.metric), group: "Saved metric" }];
   const grouped = new Map();
-  for (const option of filtered) {
+  for (const option of options) {
     if (!grouped.has(option.group)) grouped.set(option.group, []);
     grouped.get(option.group).push(option);
   }
@@ -244,8 +241,6 @@ function SavedRules({ apiUrl, token, onSignIn }) {
       <h3 id="thesis-rule-form">{form._id ? "Edit rule" : "Add a rule"}</h3>
       <form className="research-form thesis-form" onSubmit={saveRule}>
         <label>Stock<input value={form.symbol} onChange={setField("symbol")} placeholder="AAPL" maxLength={12} required /></label>
-        <label className="thesis-filter">Find a metric<input value={metricSearch} onChange={(event) => setMetricSearch(event.target.value)}
-          placeholder="e.g. cash flow, ROIC, P/E" /></label>
         <label>Metric<select value={form.metric} onChange={setField("metric")}>
           {[...grouped].map(([group, options]) => <optgroup key={group} label={group}>
             {options.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}

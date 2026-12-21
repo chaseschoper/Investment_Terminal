@@ -22,7 +22,6 @@ import {
 import { createPortal } from "react-dom";
 import PerformanceLab from "./PerformanceLab";
 import ThesisTracker from "./ThesisTracker";
-import GuidanceScorecard from "./GuidanceScorecard";
 import { readReturnLink } from "./returnLink";
 import "./ResearchTools.css";
 import CongressionalTrades from "./CongressionalTrades";
@@ -1392,7 +1391,6 @@ const HOME_FOOTER_GROUPS = [
       ["comparison", "Compare"],
       ["performance-lab", "Performance Lab"],
       ["thesis-tracker", "Thesis Tracker"],
-      ["guidance-scorecard", "Guidance Scorecard"],
       ["dividend-lab", "Dividend Lab"],
       ["earnings-lab", "Earnings Lab"],
       ["congressional-trades", "Congressional Trades"],
@@ -13030,7 +13028,6 @@ return (
         ["comparison", "Compare"],
         ["performance-lab", "Performance Lab"],
         ["thesis-tracker", "Thesis Tracker"],
-        ["guidance-scorecard", "Guidance Scorecard"],
         ["dividend-lab", "Dividend Lab"],
         ["earnings-lab", "Earnings Lab"],
         ["congressional-trades", "Congressional Trades"],
@@ -17271,7 +17268,6 @@ return (
 
 {activePage === "comparison" && comparisonSection}
 {activePage === "performance-lab" && <PerformanceLab apiUrl={API_URL} />}
-{activePage === "guidance-scorecard" && <GuidanceScorecard apiUrl={API_URL} />}
 {activePage === "thesis-tracker" && (
   <ThesisTracker key={getUserStorageId(user)} apiUrl={API_URL} token={user ? localStorage.getItem("token") : null}
     onSignIn={() => {
