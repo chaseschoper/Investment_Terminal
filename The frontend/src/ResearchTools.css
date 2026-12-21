@@ -45,6 +45,7 @@
   color: #eef6ff;
   font: inherit;
 }
+.thesis-filter { grid-column: 1 / -1; grid-row: 1; }
 .thesis-note-input { grid-column: 1 / -1; }
 .research-form textarea { resize: vertical; }
 .research-result-header {
@@ -94,6 +95,9 @@
 .guidance-counts div { padding: 9px 12px; border-radius: 8px; background: #0a1522; }
 .guidance-counts dt { color: var(--perf-muted); font-size: .82rem; }
 .guidance-counts dd { margin: 3px 0 0; font-size: 1.4rem; font-weight: 750; }
+.guidance-actuals { margin-top: 20px; }
+.guidance-actuals h4 { margin: 0; }
+.guidance-actuals p { margin: 8px 0 0; font-size: .82rem; }
 .guidance-timeline { display: grid; gap: 8px; padding: 0; list-style: none; margin-bottom: 0; }
 .guidance-timeline li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; font-size: .8rem; color: var(--perf-muted); }
 .guidance-timeline a, .research-result-header a:not(.research-button) { color: #91ccff; }

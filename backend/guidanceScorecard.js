@@ -5,7 +5,7 @@ const SEC_HEADERS = { "User-Agent": "MrktRally/1.0 mrktrally@gmail.com" };
 const DAY = 86400000;
 const QUARTERS = { first: 1, second: 2, third: 3, fourth: 4 };
 const PERIOD_PATTERN = /\b(?:(?:Q([1-4])|(?:the )?(first|second|third|fourth) quarter)(?:\s+(?:of|for|fiscal|fy))*\s*(20\d{2})|(?:full[- ]year|fiscal year|fy)\s*(20\d{2})|(20\d{2})\s+(?:fiscal )?(?:full[- ]year|fiscal year))\b/gi;
-const REV_PATTERN = /^(?:[•●▪*–-]\s*)?(?:(?:we|the company)\s+(?:are raising\s+(?:our\s+)?|is raising\s+(?:its\s+)?|expect(?:s)?\s+|guide(?:s)?\s+)(?:total\s+)?(?:net\s+)?)?(?:total\s+)?(?:net sales|revenue)(?=\s|:)(?:\s+(?:guidance|range))?\s*(?:[:—–]\s*)?(?:(?:is|are|of|expected|to be|to|between|approximately|around|about)\s+)*\s*/i;
+const REV_PATTERN = /^(?:[•●▪*–-]\s*)?(?:(?:we|the company)\s+(?:are raising\s+(?:our\s+)?|is raising\s+(?:its\s+)?|expect(?:s)?\s+|guide(?:s)?\s+)(?:total\s+)?(?:net\s+)?)?(?:total\s+)?(?:net sales|revenue)(?=\s|:)(?:\s+(?:guidance|range))?\s*(?:[:—–]\s*)?(?:(?:is|are|of|expected|to be|to|in the range of|range from|between|approximately|around|about)\s+)*\s*/i;
 const UNIT = "(billion|million|bn|mn|[bm])\\b";
 const AMOUNT = "\\$\\s*([\\d,]+(?:\\.\\d+)?)";
 const RANGE = new RegExp(`^${AMOUNT}\\s*(?:${UNIT})?\\s*(?:to|and|[-–—])\\s*\\$?\\s*([\\d,]+(?:\\.\\d+)?)\\s*(?:${UNIT})?`, "i");
@@ -50,21 +50,24 @@ function extractGuidance(html, releaseDate) {
   const ambiguous = new Set();
   const releaseYear = Number(releaseDate.slice(0, 4));
   blocks.forEach((line, index) => {
-    if (/^(?:financial |business |current |management )?(?:outlook|guidance)(?:\s+and\s+(?:outlook|guidance))?\s*:?$/i.test(line)) {
+    if (/^(?:financial |business |current |management |cfo )?(?:outlook|guidance)(?:\s+and\s+(?:outlook|guidance)|\s+commentary)?\s*:?$/i.test(line)) {
       inOutlook = true;
       sectionUntil = index + 35;
       period = null;
     }
-    if (index > sectionUntil || /^(?:webcast|conference call|about |forward-looking statements|safe harbor|cautionary)/i.test(line)) {
+    if ((inOutlook && index > sectionUntil) || /^(?:webcast|conference call|about |forward-looking statements|safe harbor|cautionary)/i.test(line)) {
       inOutlook = false;
       period = null;
     }
     const scopes = [...line.matchAll(PERIOD_PATTERN)];
+    const forwardSentence = /^(?:we expect|the company expects)\b/i.test(line);
     const introducesPeriod = /^(?:for\b|(?:the )?(?:first|second|third|fourth|q[1-4]|full[- ]year|fiscal year|fy|20\d{2})\b)/i.test(line)
-      && (line.length < 105 || /\bexpect(?:s)?\b|guidance|outlook/i.test(line));
-    if (scopes.length === 1 && introducesPeriod && (inOutlook || /\b(?:expect(?:s)?|guidance|outlook)\b/i.test(line))) {
+      || (scopes.length === 1 && (forwardSentence || (line.length < 180 && /\b(?:outlook|guidance) for\b/i.test(line))));
+    if (scopes.length === 1 && introducesPeriod && (line.length < 105 || /\b(?:expect(?:s)?|guidance|outlook)\b/i.test(line)) &&
+        (inOutlook || /\b(?:expect(?:s)?|guidance|outlook)\b/i.test(line))) {
       const [, shortQuarter, longQuarter, quarterlyYear, annualYear, yearFirst] = scopes[0];
       const year = Number(quarterlyYear || annualYear || yearFirst);
+      period = null;
       if (year >= releaseYear && year <= releaseYear + 1) {
         const quarter = shortQuarter || QUARTERS[longQuarter?.toLowerCase()];
         period = quarter ? `Q${quarter} FY${year}` : `FY${year}`;
@@ -74,8 +77,11 @@ function extractGuidance(html, releaseDate) {
       period = null;
     }
     if (!period || index > until) return;
+    const scope = scopes.length === 1 ? scopes[0] : null;
+    const futureInline = scope && forwardSentence
+      ? line.slice(scope.index + scope[0].length).trim() : "";
     const inline = line.replace(/^.*?(?:expects?\s*:?\s+|outlook:\s+|guidance:\s+)(?=(?:total\s+)?(?:revenue|net sales)\b)/i, "");
-    const range = revenueRange(inline);
+    const range = revenueRange(futureInline) || revenueRange(inline);
     if (!range) return;
     const prior = found.get(period);
     if (prior && (prior[0] !== range[0] || prior[1] !== range[1])) ambiguous.add(period);
@@ -98,23 +104,57 @@ function matchActuals(period, forecasts, statements, reports) {
   return { period, forecasts: beforePeriodEnd, actual: [report?.date || filingDate, rounded(row.revenue / 1e9), report?.url || null] };
 }
 
-function registerGuidanceScorecard(app, { resolveSecCikForTicker, getFmpFastData, isBlocked }) {
+function recentRevenue(rows) {
+  const seen = new Set();
+  return (Array.isArray(rows) ? rows : []).filter((row) => {
+    const year = row.fiscalYear || row.calendarYear;
+    if (!/^20\d{2}$/.test(year) || !/^Q[1-4]$/.test(row.period) || !/^\d{4}-\d{2}-\d{2}$/.test(row.date) ||
+        !/^[A-Z]{3}$/.test(row.reportedCurrency) || !Number.isFinite(row.revenue) || seen.has(row.date)) return false;
+    seen.add(row.date);
+    return true;
+  }).slice(0, 6).map((row) => ({
+    period: `${row.period} FY${row.fiscalYear || row.calendarYear}`,
+    date: row.date, currency: row.reportedCurrency, revenue: rounded(row.revenue / 1e9)
+  }));
+}
+
+function registerGuidanceScorecard(app, { resolveSecCikForTicker, resolveWithin, getFmpFastData, isBlocked }) {
   const cache = new Map();
   const pending = new Map();
   let nextSecRequest = 0;
 
   const getSec = async (url, options = {}) => {
+    if (options.signal?.aborted) throw options.signal.reason;
     const scheduled = Math.max(Date.now(), nextSecRequest);
     nextSecRequest = scheduled + 180;
     if (scheduled > Date.now()) await new Promise((resolve) => setTimeout(resolve, scheduled - Date.now()));
+    options.signal?.throwIfAborted();
     const { data } = await axios.get(url, { headers: SEC_HEADERS, timeout: 4000, maxContentLength: 4 * 1024 * 1024, maxRedirects: 0, ...options });
     return data;
   };
 
+  const statement = (symbol, period, limit) => getFmpFastData(`guidance-income:${symbol}:${period}`,
+    "https://financialmodelingprep.com/stable/income-statement", {
+      params: { symbol, period, limit }, timeout: 5500, ttlMs: 60 * 60 * 1000
+    });
+
   const loadCompany = async (symbol) => {
-    const cik = await resolveSecCikForTicker(symbol);
-    if (!cik) return { symbol, status: "no-filer", periods: [], releases: [] };
-    const submissions = await getSec(`https://data.sec.gov/submissions/CIK${cik}.json`);
+    const quarters = await statement(symbol, "quarter", 12);
+    const actuals = recentRevenue(quarters);
+    const companyCik = (Array.isArray(quarters) ? quarters : [])
+      .find((row) => /^0*\d{1,10}$/.test(String(row.cik || "")) && Number(row.cik) > 0)?.cik;
+    // FMP statement rows already include the CIK for many tickers.
+    const cik = companyCik ? String(companyCik).padStart(10, "0") : await resolveWithin(resolveSecCikForTicker(symbol), 4000, null);
+    const base = { symbol, cik, periods: [], releases: [], actuals };
+    if (!cik) return { ...base, status: "no-filer" };
+
+    const signal = AbortSignal.timeout(10500);
+    let submissions;
+    try {
+      submissions = await getSec(`https://data.sec.gov/submissions/CIK${cik}.json`, { signal });
+    } catch {
+      return { ...base, status: "source-unavailable" };
+    }
     const company = submissions.name || symbol;
     const recent = submissions.filings?.recent || {};
     const filings = (recent.form || []).map((form, index) => ({
@@ -126,16 +166,12 @@ function registerGuidanceScorecard(app, { resolveSecCikForTicker, getFmpFastData
       /^\d{4}-\d{2}-\d{2}$/.test(date) && /^\d{10}-\d{2}-\d{6}$/.test(accession) && /^[\w.-]+\.html?$/i.test(document))
       .slice(0, 7);
 
-    const statement = (period, limit) => getFmpFastData(`guidance-income:${symbol}:${period}`,
-      "https://financialmodelingprep.com/stable/income-statement", {
-        params: { symbol, period, limit }, timeout: 5500, ttlMs: 60 * 60 * 1000
-      });
-    if (!filings.length) return { symbol, company, status: "no-releases", periods: [], releases: [], cik };
+    if (!filings.length) return { ...base, company, status: "no-releases" };
     const releases = await Promise.all(filings.map(async ({ date, accession, document }) => {
       const folder = `https://www.sec.gov/Archives/edgar/data/${Number(cik)}/${accession.replace(/-/g, "")}/`;
       const filing = folder + document;
       try {
-        const $ = load(await getSec(filing, { responseType: "text" }));
+        const $ = load(await getSec(filing, { responseType: "text", signal }));
         const exhibit = $("a[href]").toArray().map((element) => ({
           href: $(element).attr("href"), label: $(element).text().trim()
         })).find(({ href, label }) => (
@@ -145,7 +181,7 @@ function registerGuidanceScorecard(app, { resolveSecCikForTicker, getFmpFastData
         if (!exhibit) return { date, url: filing, guidance: [], scanned: false };
         const url = new URL(exhibit.href, folder);
         if (url.origin !== "https://www.sec.gov" || !url.href.startsWith(folder)) return { date, url: filing, guidance: [], scanned: false };
-        const html = await getSec(url.href, { responseType: "text" });
+        const html = await getSec(url.href, { responseType: "text", signal });
         return { date, url: url.href, guidance: extractGuidance(html, date), scanned: true };
       } catch {
         return { date, url: filing, guidance: [], scanned: false };
@@ -158,16 +194,15 @@ function registerGuidanceScorecard(app, { resolveSecCikForTicker, getFmpFastData
       forecasts.get(period).push([release.date, low, high, release.url]);
     }
     const sourceLinks = releases.map(({ date, url }) => ({ date, url }));
-    const emptyStatus = releases.some(({ scanned }) => scanned) ? "no-guidance" : "source-unavailable";
-    const base = { symbol, company, cik, releases: sourceLinks };
-    if (!forecasts.size) return { ...base, status: emptyStatus, periods: [] };
+    const emptyStatus = releases.every(({ scanned }) => scanned) ? "no-guidance"
+      : releases.some(({ scanned }) => scanned) ? "partial-sources" : "source-unavailable";
+    const resultBase = { ...base, company, releases: sourceLinks };
+    if (!forecasts.size) return { ...resultBase, status: emptyStatus };
 
-    const [quarters, annual] = await Promise.all([
-      statement("quarter", 12),
-      [...forecasts.keys()].some((period) => period.startsWith("FY")) ? statement("annual", 4) : []
-    ]);
+    const annual = [...forecasts.keys()].some((period) => period.startsWith("FY"))
+      ? await statement(symbol, "annual", 4) : [];
     const statements = [quarters, annual].flatMap((rows) => Array.isArray(rows) ? rows : []);
-    if (!statements.some((row) => row.reportedCurrency === "USD")) return { ...base, status: "currency-unverified", periods: [] };
+    if (!statements.some((row) => row.reportedCurrency === "USD")) return { ...resultBase, status: "currency-unverified" };
 
     const periods = [...forecasts].flatMap(([period, revisions]) => {
       const chronological = revisions.sort(([a], [b]) => a.localeCompare(b))
@@ -177,7 +212,7 @@ function registerGuidanceScorecard(app, { resolveSecCikForTicker, getFmpFastData
       const result = matchActuals(period, chronological, statements, sourceLinks);
       return result ? [result] : [];
     }).sort((left, right) => right.forecasts.at(-1)[0].localeCompare(left.forecasts.at(-1)[0]));
-    return { ...base, status: periods.length ? "available" : "no-guidance", periods };
+    return { ...resultBase, status: periods.length ? "available" : emptyStatus, periods, partial: releases.some(({ scanned }) => !scanned) };
   };
 
   app.get("/api/guidance-scorecard/:ticker", async (req, res) => {
@@ -188,10 +223,14 @@ function registerGuidanceScorecard(app, { resolveSecCikForTicker, getFmpFastData
     const cached = cache.get(symbol);
     if (cached?.expires > Date.now()) return res.json(cached.data);
     if (!pending.has(symbol)) {
-      if (pending.size >= 3) return res.status(503).json({ error: "Guidance lookups are busy. Try again in a moment." });
+      if (pending.size >= 3) {
+        return res.json({ symbol, status: "busy", periods: [], releases: [],
+          actuals: recentRevenue(await statement(symbol, "quarter", 12)) });
+      }
       const work = loadCompany(symbol).then((data) => {
         cache.delete(symbol);
-        cache.set(symbol, { data, expires: Date.now() + (data.status === "source-unavailable" ? 60000 : 60 * 60 * 1000) });
+        const incomplete = data.partial || ["source-unavailable", "partial-sources"].includes(data.status);
+        cache.set(symbol, { data, expires: Date.now() + (incomplete ? 60000 : 60 * 60 * 1000) });
         if (cache.size > 250) cache.delete(cache.keys().next().value);
         return data;
       }).finally(() => pending.delete(symbol));

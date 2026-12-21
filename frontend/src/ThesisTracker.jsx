@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-const METRICS = {
+const FALLBACK_METRICS = {
   revenueGrowth: { label: "Year-over-year revenue growth", unit: "%" },
   grossMargin: { label: "Gross margin", unit: "%" },
   operatingMargin: { label: "Operating margin", unit: "%" },
@@ -10,7 +10,14 @@ const METRICS = {
 const EMPTY_RULE = { symbol: "", metric: "operatingMargin", direction: "atLeast", threshold: "", note: "" };
 const format = new Intl.NumberFormat("en-US", { maximumFractionDigits: 4 });
 const dayLabel = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeZone: "UTC" });
-const valueLabel = (value, unit) => unit === "USD" ? `$${format.format(value)}` : `${format.format(value)}%`;
+function valueLabel(value, unit) {
+  const number = format.format(value);
+  if (unit === "%") return number + "%";
+  if (unit === "USD") return "$" + number;
+  if (unit === "USD B") return "$" + number + "B";
+  if (unit === "×") return number + "×";
+  return unit ? `${number} ${unit}` : number;
+}
 const dateLabel = (date) => dayLabel.format(new Date(date + "T00:00:00Z"));
 
 const BROWSER_RULES_KEY = "mrktrally-thesis-guest-v1";
@@ -40,7 +47,7 @@ async function requestRules(apiUrl, token, path = "", options = {}, signal) {
   const relayAbort = () => controller.abort();
   if (signal?.aborted) relayAbort();
   signal?.addEventListener("abort", relayAbort, { once: true });
-  const timeout = window.setTimeout(relayAbort, 10000);
+  const timeout = window.setTimeout(relayAbort, quarter ? 16000 : 10000);
   try {
     const endpoint = quarter ? `/api/thesis-metrics/${path.slice("/quarter/".length)}` : `/api/thesis-rules${path}`;
     const response = await fetch(apiUrl + endpoint, {
@@ -68,8 +75,10 @@ async function requestRules(apiUrl, token, path = "", options = {}, signal) {
   }
 }
 
-function RuleCard({ rule, result, checked, busy, onEdit, onRemove }) {
-  const metric = METRICS[rule.metric];
+function RuleCard({ rule, metric, result, checked, busy, onEdit, onRemove }) {
+  const { quarter } = result || {};
+  const market = metric.group?.includes("latest quote");
+  const reportedQuarter = metric.group?.includes("quarterly");
   const value = result?.quarter?.metrics?.[rule.metric];
   const passes = Number.isFinite(value) && (rule.direction === "atLeast" ? value >= rule.threshold : value <= rule.threshold);
   const status = Number.isFinite(value) ? (passes ? "Meets target" : "Misses target") : checked ? "Data unavailable" : "Checking…";
@@ -80,10 +89,15 @@ function RuleCard({ rule, result, checked, busy, onEdit, onRemove }) {
     </div>
     <h5>{metric.label} {rule.direction === "atLeast" ? "≥" : "≤"} {valueLabel(rule.threshold, metric.unit)}</h5>
     {rule.note && <p className="thesis-note">{rule.note}</p>}
-    {result?.quarter && <dl className="research-details">
-      <div><dt>Reported value</dt><dd>{Number.isFinite(value) ? valueLabel(value, metric.unit) : "Unavailable"}</dd></div>
-      <div><dt>Quarter ended</dt><dd>{dateLabel(result.quarter.date)}</dd></div>
-      <div><dt>Filed</dt><dd>{dateLabel(result.quarter.filed)}</dd></div>
+    {quarter && <dl className="research-details">
+      <div><dt>{market ? "Latest quote value" : reportedQuarter ? "Reported value" : "Latest value"}</dt>
+        <dd>{Number.isFinite(value) ? valueLabel(value, metric.unit) : "Unavailable"}</dd></div>
+      {reportedQuarter && quarter.date && <>
+        <div><dt>Quarter ended</dt><dd>{dateLabel(quarter.date)}</dd></div>
+        <div><dt>Filed</dt><dd>{dateLabel(quarter.filed)}</dd></div>
+      </>}
+      {market && quarter.quoteTimestamp > 0 &&
+        <div><dt>Quote date</dt><dd>{dayLabel.format(new Date(quarter.quoteTimestamp * 1000))}</dd></div>}
     </dl>}
     <div className="research-actions">
       <button className="research-button" type="button" disabled={busy} aria-label={`Edit ${rule.symbol} rule`} onClick={onEdit}>Edit</button>
@@ -98,11 +112,47 @@ function SavedRules({ apiUrl, token, onSignIn }) {
   const [readVersion, setReadVersion] = useState(0);
   const [checkVersion, setCheckVersion] = useState(0);
   const [checks, setChecks] = useState({});
+  const [catalog, setCatalog] = useState(null);
+  const [catalogFailed, setCatalogFailed] = useState(false);
+  const [catalogVersion, setCatalogVersion] = useState(0);
+  const [metricSearch, setMetricSearch] = useState("");
   const [form, setForm] = useState(EMPTY_RULE);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [removeId, setRemoveId] = useState("");
-  const symbolList = [...new Set((rules || []).map(({ symbol }) => symbol))].sort().join(",");
+  const definitions = catalog || Object.entries(FALLBACK_METRICS).map(([id, descriptor]) =>
+    ({ id, ...descriptor, group: "Quarterly metrics" }));
+  const metrics = new Map(definitions.map((metric) => [metric.id, metric]));
+  const getMetric = (id) => metrics.get(id) || { id, label: id, unit: "" };
+  const filtered = definitions.filter((metric) => metric.id === form.metric ||
+    `${metric.label} ${metric.group}`.toLowerCase().includes(metricSearch.trim().toLowerCase()));
+  if (!metrics.has(form.metric)) filtered.push({ ...getMetric(form.metric), group: "Saved metric" });
+  const grouped = new Map();
+  for (const option of filtered) {
+    if (!grouped.has(option.group)) grouped.set(option.group, []);
+    grouped.get(option.group).push(option);
+  }
+  const selected = getMetric(form.metric);
+  const byTicker = new Map();
+  for (const { symbol, metric } of rules || []) {
+    if (!byTicker.has(symbol)) byTicker.set(symbol, new Set());
+    byTicker.get(symbol).add(metric);
+  }
+  const checksKey = JSON.stringify([...byTicker.keys()].sort().map((symbol) => [symbol, [...byTicker.get(symbol)].sort()]));
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort("timeout"), 9000);
+    fetch(`${apiUrl}/api/thesis-metric-options`, { signal: controller.signal })
+      .then(async (res) => {
+        const data = await res.json();
+        if (!res.ok || !data.metrics?.length) throw new Error("Metric list unavailable.");
+        if (!controller.signal.aborted) setCatalog(data.metrics);
+      })
+      .catch(() => { if (!controller.signal.aborted || controller.signal.reason === "timeout") setCatalogFailed(true); })
+      .finally(() => window.clearTimeout(timer));
+    return () => { window.clearTimeout(timer); controller.abort(); };
+  }, [apiUrl, catalogVersion]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -113,17 +163,18 @@ function SavedRules({ apiUrl, token, onSignIn }) {
   }, [apiUrl, token, readVersion]);
 
   useEffect(() => {
-    if (!symbolList) return;
+    const symbols = JSON.parse(checksKey);
+    if (!symbols.length) return;
     const controller = new AbortController();
-    const symbols = symbolList.split(",");
     async function check() {
       for (let index = 0; index < symbols.length; index += 3) {
-        const batch = await Promise.all(symbols.slice(index, index + 3).map(async (symbol) => {
+        const batch = await Promise.all(symbols.slice(index, index + 3).map(async ([symbol, ids]) => {
           try {
-            const { quarter } = await requestRules(apiUrl, token, `/quarter/${encodeURIComponent(symbol)}`, {}, controller.signal);
-            return [symbol, { quarter, version: checkVersion }];
+            const params = new URLSearchParams({ metrics: ids.join(",") });
+            const { quarter } = await requestRules(apiUrl, token, `/quarter/${encodeURIComponent(symbol)}?${params}`, {}, controller.signal);
+            return [symbol, { quarter, version: checkVersion, ids }];
           } catch {
-            return [symbol, { quarter: null, version: checkVersion }];
+            return [symbol, { quarter: null, version: checkVersion, ids }];
           }
         }));
         if (controller.signal.aborted) return;
@@ -132,7 +183,7 @@ function SavedRules({ apiUrl, token, onSignIn }) {
     }
     check();
     return () => controller.abort();
-  }, [apiUrl, token, checkVersion, symbolList]);
+  }, [apiUrl, token, checkVersion, checksKey]);
 
   const setField = (field) => (event) => setForm((current) => ({ ...current, [field]: event.target.value }));
   async function saveRule(event) {
@@ -193,13 +244,17 @@ function SavedRules({ apiUrl, token, onSignIn }) {
       <h3 id="thesis-rule-form">{form._id ? "Edit rule" : "Add a rule"}</h3>
       <form className="research-form thesis-form" onSubmit={saveRule}>
         <label>Stock<input value={form.symbol} onChange={setField("symbol")} placeholder="AAPL" maxLength={12} required /></label>
-        <label>Quarterly metric<select value={form.metric} onChange={setField("metric")}>
-          {Object.entries(METRICS).map(([key, { label }]) => <option key={key} value={key}>{label}</option>)}
+        <label className="thesis-filter">Find a metric<input value={metricSearch} onChange={(event) => setMetricSearch(event.target.value)}
+          placeholder="e.g. cash flow, ROIC, P/E" /></label>
+        <label>Metric<select value={form.metric} onChange={setField("metric")}>
+          {[...grouped].map(([group, options]) => <optgroup key={group} label={group}>
+            {options.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
+          </optgroup>)}
         </select></label>
         <label>Condition<select value={form.direction} onChange={setField("direction")}>
           <option value="atLeast">At least</option><option value="atMost">At most</option>
         </select></label>
-        <label>Target ({METRICS[form.metric].unit})<input type="number" step="any" value={form.threshold}
+        <label>Target {selected.unit && `(${selected.unit})`}<input type="number" step="any" value={form.threshold}
           onChange={setField("threshold")} min={-1000000} max={1000000} required /></label>
         <label className="thesis-note-input">Thesis note <span>(optional)</span><textarea rows={2} value={form.note}
           onChange={setField("note")} maxLength={240} placeholder="What would this result tell you about the business?" /></label>
@@ -209,10 +264,14 @@ function SavedRules({ apiUrl, token, onSignIn }) {
         </div>
       </form>
       {message && <p className="performance-notice" role="alert">{message}</p>}
+      {catalogFailed && <button type="button" className="research-button" onClick={() => {
+        setCatalogFailed(false);
+        setCatalogVersion((version) => version + 1);
+      }}>Retry loading all metrics</button>}
     </section>
     <div className="research-result-header">
       <h3>Saved rules</h3>
-      {rules.length > 0 && <button className="research-button" type="button" onClick={() => setCheckVersion((version) => version + 1)}>Check latest quarter</button>}
+      {rules.length > 0 && <button className="research-button" type="button" onClick={() => setCheckVersion((version) => version + 1)}>Refresh metrics</button>}
     </div>
     {removeId && <div className="performance-panel research-result-header">
       <p>Remove this {rules.find(({ _id }) => _id === removeId)?.symbol} rule?</p>
@@ -221,10 +280,11 @@ function SavedRules({ apiUrl, token, onSignIn }) {
         <button type="button" className="research-button" disabled={busy} onClick={() => setRemoveId("")}>Keep rule</button>
       </div>
     </div>}
-    {!rules.length && <p className="research-muted">Saved rules will show how the latest reported quarter compares with your targets.</p>}
+    {!rules.length && <p className="research-muted">Saved rules will show how the latest available values compare with your targets.</p>}
     <div className="thesis-grid">{rules.map((rule) => {
       const result = checks[rule.symbol];
-      return <RuleCard key={rule._id} rule={rule} result={result?.version === checkVersion ? result : null} checked={result?.version === checkVersion}
+      const checked = result?.version === checkVersion && result.ids.includes(rule.metric);
+      return <RuleCard key={rule._id} rule={rule} metric={getMetric(rule.metric)} result={checked ? result : null} checked={checked}
         busy={busy} onEdit={() => {
           setForm({ ...rule, threshold: String(rule.threshold) });
           document.getElementById("thesis-rule-form")?.scrollIntoView({ block: "center" });
@@ -237,7 +297,7 @@ export default function ThesisTracker({ apiUrl, token, onSignIn }) {
   return <section className="performance-lab" aria-labelledby="thesis-title">
     <header className="financial-statement-hero comparison-hero performance-hero">
       <div><h2 id="thesis-title">Thesis Tracker</h2>
-        <p>Set the financial targets that matter to your investment thesis and check them against the latest quarterly results.</p>
+        <p>Set the financial targets that matter to your investment thesis and check them against the latest financials and market data.</p>
       </div>
     </header>
     {!token && <div className="research-result-header">

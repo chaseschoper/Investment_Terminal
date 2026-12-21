@@ -45,7 +45,9 @@ function GuidancePeriod({ period, forecasts, actual, automated }) {
 const emptyMessages = {
   "no-filer": "This ticker could not be matched to an SEC filer.",
   "no-releases": "No recent earnings releases were found in the company’s 8-K filings.",
-  "no-guidance": "No comparable revenue guidance ranges were found in the recent filings. Some companies do not publish a range.",
+  "no-guidance": "No comparable revenue guidance ranges were found in the recent filings.",
+  "partial-sources": "Some earnings releases could not be read. No comparable ranges were found in the releases that were available.",
+  busy: "The filing search is busy. You can view reported revenue below or try the search again.",
   "currency-unverified": "Revenue guidance was found, but the reporting currency could not be verified as USD.",
   "source-unavailable": "The filings were found, but their earnings exhibits could not be read. Try again later."
 };
@@ -121,7 +123,10 @@ export default function GuidanceScorecard({ apiUrl }) {
       </div>
       {request.lookup && !current && <p role="status">Checking recent SEC earnings releases for {symbol}…</p>}
       {current?.error && <p role="alert" className="performance-notice">{current.error}</p>}
-      {!periods.length && data && <p role="status">{emptyMessages[data.status] || "No comparable revenue ranges are available."}</p>}
+      {data && (!periods.length || data.status === "busy" || data.status === "source-unavailable") &&
+        <p role="status">{emptyMessages[data.status] || "No comparable revenue ranges are available."}</p>}
+      {data?.partial && data.status === "available" &&
+        <p className="research-muted">Some release documents were unavailable. The scorecard shows the ranges found in the documents that loaded.</p>}
       {periods.length > 0 && <>
         <dl className="guidance-counts" aria-label="Reported periods versus latest guidance">
           <div><dt>Above latest range</dt><dd className="gain">{above}</dd></div>
@@ -130,6 +135,18 @@ export default function GuidanceScorecard({ apiUrl }) {
         </dl>
         <div className="guidance-grid">{periods.map((item) => <GuidancePeriod key={item.period} {...item} />)}</div>
       </>}
+      {data?.actuals?.length > 0 && <div className="guidance-actuals">
+        <h4>Reported quarterly revenue</h4>
+        <div className="performance-table-wrap">
+          <table>
+            <thead><tr><th scope="col">Fiscal quarter</th><th scope="col">Quarter ended</th><th scope="col">Reported revenue</th></tr></thead>
+            <tbody>{data.actuals.map(({ period, date, currency, revenue }) => <tr key={date}>
+              <th scope="row">{period}</th><td>{dateLabel(date)}</td><td>{currency} {formatRevenue.format(revenue)}B</td>
+            </tr>)}</tbody>
+          </table>
+        </div>
+        <p className="research-muted">Source: FMP financial statements.</p>
+      </div>}
       {data?.releases?.length > 0 && <details className="research-method">
         <summary>Recent SEC source documents</summary>
         <ul className="guidance-timeline">{data.releases.map(({ date, url }) =>

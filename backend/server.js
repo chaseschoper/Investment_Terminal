@@ -16524,7 +16524,7 @@ app.get("/api/dividend-lab/:ticker", async (req, res) => {
   });
 });
 
-registerGuidanceScorecard(app, { resolveSecCikForTicker, getFmpFastData, isBlocked: isBlockedStockOnlySymbol });
+registerGuidanceScorecard(app, { resolveSecCikForTicker, resolveWithin, getFmpFastData, isBlocked: isBlockedStockOnlySymbol });
 
 registerResearchTools(app, {
   authMiddleware,

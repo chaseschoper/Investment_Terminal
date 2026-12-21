@@ -1,6 +1,6 @@
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 const SYMBOL = /^[A-Z0-9][A-Z0-9.-]{0,11}$/;
-const METRICS = new Set(["revenueGrowth", "grossMargin", "operatingMargin", "netMargin", "dilutedEps"]);
+const { catalog, metricsById, legacyMetricIds, evaluateThesisMetrics } = require("./thesisMetrics");
 const number = (value) => value === null || value === undefined || value === "" || !Number.isFinite(Number(value))
   ? null : Number(value);
 const dateOnly = (value) => typeof value === "string" ? value.slice(0, 10) : "";
@@ -54,33 +54,10 @@ function calculateBreakdown(closes, quarters, start, end) {
   };
 }
 
-function latestMetrics(quarters, today) {
-  const latest = quarters.find(({ filed }) => filed <= today);
-  if (!latest) return null;
-  const { date, filed, row, eps, currency } = latest;
-  const year = Number(row.fiscalYear || row.calendarYear);
-  const prior = quarters.find((quarter) => quarter.date < date && quarter.filed <= today &&
-    quarter.currency === currency && quarter.row.period === row.period &&
-    Number(quarter.row.fiscalYear || quarter.row.calendarYear) === year - 1);
-  const revenue = number(row.revenue);
-  const priorRevenue = number(prior?.row.revenue);
-  const margin = (income) => income === null || !(revenue > 0) ? null : income / revenue * 100;
-  return {
-    date, filed, currency,
-    metrics: {
-      revenueGrowth: revenue !== null && priorRevenue > 0 ? change(priorRevenue, revenue) : null,
-      grossMargin: margin(number(row.grossProfit)),
-      operatingMargin: margin(number(row.operatingIncome)),
-      netMargin: margin(number(row.netIncome)),
-      dilutedEps: currency === "USD" ? eps : null
-    }
-  };
-}
-
 function cleanRule(input, isBlocked) {
   const { metric, direction, threshold } = input || {};
   const symbol = typeof input?.symbol === "string" ? input.symbol.trim().toUpperCase() : "";
-  if (!SYMBOL.test(symbol) || isBlocked(symbol) || !METRICS.has(metric) ||
+  if (!SYMBOL.test(symbol) || isBlocked(symbol) || !metricsById.has(metric) ||
       !["atLeast", "atMost"].includes(direction) || !Number.isFinite(threshold) || Math.abs(threshold) > 1000000) return null;
   return { symbol, metric, direction, threshold, note: typeof input.note === "string" ? input.note.trim().slice(0, 240) : "" };
 }
@@ -164,11 +141,50 @@ function registerResearchTools(app, { authMiddleware, User, isBlocked, getFmpFas
     if (!user) return res.status(409).json({ error: "Remove a saved rule before adding another. Each account can save 100 rules." });
     return res.status(201).json({ rule: user.thesisRules.at(-1) });
   });
+  const thesisSources = {
+    cash: ["cash-flow-statement", { period: "quarter", limit: 8 }, 60 * 60 * 1000],
+    balance: ["balance-sheet-statement", { period: "quarter", limit: 8 }, 60 * 60 * 1000],
+    ratios: ["ratios-ttm", {}, 15 * 60 * 1000],
+    key: ["key-metrics-ttm", {}, 15 * 60 * 1000],
+    quote: ["quote", {}, 60 * 1000],
+    profile: ["profile", {}, 24 * 60 * 60 * 1000]
+  };
+  const thesisSource = async (symbol, source) => {
+    if (source === "income") return fetchQuarters(symbol, 8);
+    const [path, params, ttlMs] = thesisSources[source];
+    const rows = await getFmpFastData(`thesis:${source}:${symbol}`, `${stable}/${path}`,
+      { params: { symbol, ...params }, timeout: 6500, ttlMs });
+    return ["balance", "cash"].includes(source) ? normalizeQuarters(rows) : rows?.[0];
+  };
   const getThesisQuarter = async (req, res) => {
     const symbol = req.params.symbol.toUpperCase();
     if (!validSymbol(symbol)) return res.status(400).json({ error: "Enter a valid stock symbol." });
-    return res.json({ quarter: latestMetrics(await fetchQuarters(symbol, 8), marketDate()) });
+    const ids = typeof req.query.metrics === "string"
+      ? [...new Set(req.query.metrics.split(","))].filter((id) => metricsById.has(id))
+      : legacyMetricIds;
+    if (!ids.length) return res.status(400).json({ error: "Choose a supported thesis metric." });
+    const sources = new Set(ids.map((id) => metricsById.get(id).source));
+    if (sources.has("balance") || sources.has("cash")) sources.add("income");
+    if (ids.includes("price") || ids.includes("marketCap")) sources.add("profile");
+    const useVolume = sources.delete("volume");
+    if (useVolume) sources.add("quote");
+    const data = Object.fromEntries(await Promise.all([...sources].map(async (source) => [
+      source, await thesisSource(symbol, source)
+    ])));
+    if (useVolume && data.quote?.timestamp > 0) {
+      const quoteDate = marketDate(new Date(data.quote.timestamp * 1000));
+      const from = formatDate(new Date(Date.parse(quoteDate) - 60 * 86400000));
+      const to = formatDate(new Date(Date.parse(quoteDate) - 86400000));
+      const history = await getFmpFastData(`thesis:volume:${symbol}:${to}`, `${stable}/historical-price-eod/full`,
+        { params: { symbol, from, to }, timeout: 6500, ttlMs: 6 * 60 * 60 * 1000 });
+      data.volume = Array.isArray(history) ? history.filter((row) => row.date <= to)
+        .sort((left, right) => right.date.localeCompare(left.date)) : [];
+    }
+    return res.json({ quarter: evaluateThesisMetrics(ids, data, marketDate()) });
   };
+  app.get("/api/thesis-metric-options", (_req, res) => res.json({
+    metrics: catalog.map(({ id, label, unit, group }) => ({ id, label, unit, group }))
+  }));
   app.get("/api/thesis-metrics/:symbol", getThesisQuarter);
   router.get("/quarter/:symbol", getThesisQuarter);
   router.patch("/:id", async (req, res) => {
@@ -192,4 +208,4 @@ function registerResearchTools(app, { authMiddleware, User, isBlocked, getFmpFas
   app.use("/api/thesis-rules", router);
 }
 
-module.exports = { registerResearchTools, normalizeQuarters, calculateBreakdown, latestMetrics };
+module.exports = { registerResearchTools, normalizeQuarters, calculateBreakdown };
