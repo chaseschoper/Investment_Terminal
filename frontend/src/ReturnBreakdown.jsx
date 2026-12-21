@@ -10,14 +10,6 @@ const pe = (value) => value.toFixed(1) + "×";
 const tone = (value) => value < 0 ? "loss" : value > 0 ? "gain" : "";
 const dateRange = ({ start, end }) => [start, end].map((date) => dateLabel.format(new Date(date + "T00:00:00Z"))).join(" – ");
 
-function makeShareLink(rows, years, end) {
-  const url = new URL(window.location.pathname, window.location.origin);
-  url.search = new URLSearchParams({
-    research: "returns", symbols: rows.map(({ symbol }) => symbol).join(","), years, end
-  });
-  return url.toString();
-}
-
 function bridgeSteps(row) {
   const steps = [{ label: "Price return", value: row.priceReturn, start: 0, end: row.priceReturn }];
   if (row.multipleContribution !== undefined) steps.unshift(
@@ -101,7 +93,6 @@ export default function ReturnBreakdown({ apiUrl, tickers, initial }) {
   }));
   const [outcome, setOutcome] = useState(null);
   const [message, setMessage] = useState("");
-  const [shareStatus, setShareStatus] = useState(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -127,12 +118,6 @@ export default function ReturnBreakdown({ apiUrl, tickers, initial }) {
   const result = current?.data;
   const rows = result?.rows || [];
   const scale = bridgeScale(rows.flatMap(bridgeSteps));
-  const link = rows.length ? makeShareLink(rows, request.years, result.windowEnd) : "";
-  const shareText = result?.start ? rows.map((row) => `${row.symbol} ${percent(row.priceReturn)} price return` +
-    (row.startPe === undefined ? "" : ` (${percent(row.epsGrowth)} EPS growth, ${pe(row.startPe)} → ${pe(row.endPe)} P/E)`))
-    .join(" · ") + ` | ${dateRange(result)}` : "";
-  const shareUrl = new URL("https://x.com/intent/tweet");
-  shareUrl.search = new URLSearchParams({ text: shareText, url: link });
 
   return <section className="performance-panel" aria-labelledby="return-breakdown-title">
     <div className="research-heading">
@@ -148,7 +133,6 @@ export default function ReturnBreakdown({ apiUrl, tickers, initial }) {
         return;
       }
       setMessage("");
-      setShareStatus(null);
       setRequest({ symbols: compare ? [primary, compare] : [primary], years, end: "" });
     }}>
       <label>Stock<input list="return-symbols" required value={symbol} maxLength={12} onChange={(event) => setSymbol(event.target.value)} /></label>
@@ -169,19 +153,9 @@ export default function ReturnBreakdown({ apiUrl, tickers, initial }) {
       <div className="research-result-header">
         <p>{dateRange(result)} · Split-adjusted prices</p>
         <div className="research-actions">
-          <a className="research-button research-primary" href={shareUrl.href} target="_blank" rel="noopener noreferrer">Share on X</a>
-          <button className="research-button" type="button" onClick={async () => {
-            try {
-              await navigator.clipboard.writeText(link);
-              setShareStatus({ request, message: "Link copied." });
-            } catch {
-              setShareStatus({ request, message: "Copy this link", link });
-            }
-          }}>Copy link</button>
           <ResearchImage apiUrl={apiUrl} make={() => returnImage(result)} />
         </div>
       </div>
-      {shareStatus?.request === request && <p role="status">{shareStatus.message} {shareStatus.link && <a href={shareStatus.link}>{shareStatus.link}</a>}</p>}
       <div className="return-cards">{rows.map((row) => <Bridge key={row.symbol} row={row} scale={scale} />)}</div>
       <details className="research-method">
         <summary>How this is calculated</summary>
