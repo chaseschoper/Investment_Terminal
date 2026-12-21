@@ -21,6 +21,10 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import PerformanceLab from "./PerformanceLab";
+import ThesisTracker from "./ThesisTracker";
+import GuidanceScorecard from "./GuidanceScorecard";
+import { readReturnLink } from "./returnLink";
+import "./ResearchTools.css";
 import CongressionalTrades from "./CongressionalTrades";
 import InstitutionalHoldings from "./InstitutionalHoldings";
 import StockExtendedQuote from "./StockExtendedQuote";
@@ -1387,6 +1391,8 @@ const HOME_FOOTER_GROUPS = [
       ["projections", "Projections"],
       ["comparison", "Compare"],
       ["performance-lab", "Performance Lab"],
+      ["thesis-tracker", "Thesis Tracker"],
+      ["guidance-scorecard", "Guidance Scorecard"],
       ["dividend-lab", "Dividend Lab"],
       ["earnings-lab", "Earnings Lab"],
       ["congressional-trades", "Congressional Trades"],
@@ -5453,7 +5459,7 @@ const [hasMeaningfulSavedLists, setHasMeaningfulSavedLists] =
   const [showStockSearchSuggestions, setShowStockSearchSuggestions] =
     useState(false);
   const [activePage, setActivePage] =
-    useState("home");
+    useState(() => readReturnLink() ? "performance-lab" : "home");
   const [savedProjections, setSavedProjections] =
     useState(() => initialSavedListsRef.current.projections);
 
@@ -12852,6 +12858,11 @@ const openPage = (page) => {
     setActivePolicyKey(page.replace("policy:", ""));
     return;
   }
+  const url = new URL(window.location.href);
+  if (page !== "performance-lab" && url.searchParams.get("research") === "returns") {
+    for (const key of ["research", "symbols", "years", "end"]) url.searchParams.delete(key);
+    window.history.replaceState(window.history.state, "", url);
+  }
   setActivePage(page);
   window.scrollTo({ top: 0, behavior: "smooth" });
 };
@@ -13018,6 +13029,8 @@ return (
         ["projections", "Projections"],
         ["comparison", "Compare"],
         ["performance-lab", "Performance Lab"],
+        ["thesis-tracker", "Thesis Tracker"],
+        ["guidance-scorecard", "Guidance Scorecard"],
         ["dividend-lab", "Dividend Lab"],
         ["earnings-lab", "Earnings Lab"],
         ["congressional-trades", "Congressional Trades"],
@@ -17258,6 +17271,11 @@ return (
 
 {activePage === "comparison" && comparisonSection}
 {activePage === "performance-lab" && <PerformanceLab apiUrl={API_URL} />}
+{activePage === "guidance-scorecard" && <GuidanceScorecard />}
+{activePage === "thesis-tracker" && (
+  <ThesisTracker key={getUserStorageId(user)} apiUrl={API_URL} token={user ? localStorage.getItem("token") : null}
+    onSignIn={() => requireAuth("Sign in to save your thesis rules.")} />
+)}
 {activePage === "congressional-trades" && <CongressionalTrades apiUrl={API_URL} />}
 {activePage === "institutional-holdings" && <InstitutionalHoldings apiUrl={API_URL} />}
 {activePage === "technicals" && <Technicals key={technicalTicker} apiUrl={API_URL} initialTicker={technicalTicker} />}

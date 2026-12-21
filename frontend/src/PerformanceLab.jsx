@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import {
   CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis
 } from "recharts";
+import ReturnBreakdown from "./ReturnBreakdown";
+import { readReturnLink } from "./returnLink";
 import "./PerformanceLab.css";
 
 const STARTING_VALUE = 10000;
@@ -63,6 +65,8 @@ function buildPerformance(histories, symbols, years) {
 }
 
 export default function PerformanceLab({ apiUrl }) {
+  const [initialReturn] = useState(readReturnLink);
+  const [labView, setLabView] = useState(initialReturn ? "returns" : "performance");
   const [tickers, setTickers] = useState("AAPL, MSFT, NVDA");
   const [benchmark, setBenchmark] = useState("SPY");
   const [mode, setMode] = useState("adjusted");
@@ -75,6 +79,7 @@ export default function PerformanceLab({ apiUrl }) {
   const [result, setResult] = useState(null);
 
   useEffect(() => {
+    if (labView !== "performance") return;
     const controller = new AbortController();
     const symbols = [request.benchmark, ...request.stocks];
 
@@ -104,7 +109,7 @@ export default function PerformanceLab({ apiUrl }) {
     }
     loadHistory();
     return () => controller.abort();
-  }, [apiUrl, request]);
+  }, [apiUrl, request, labView]);
 
   function runComparison(event) {
     event.preventDefault();
@@ -128,7 +133,7 @@ export default function PerformanceLab({ apiUrl }) {
   const available = request.stocks.filter(hasHistory);
   const missing = request.stocks.filter((symbol) => !hasHistory(symbol));
   const symbols = [...available, request.benchmark];
-  const performance = available.length && hasHistory(request.benchmark)
+  const performance = labView === "performance" && available.length && hasHistory(request.benchmark)
     ? buildPerformance(histories, symbols, years)
     : null;
   const isDrawdown = view === "drawdown";
@@ -145,6 +150,11 @@ export default function PerformanceLab({ apiUrl }) {
         </div>
       </header>
 
+      <div className="research-actions lab-views" role="group" aria-label="Performance Lab view">
+        <button className="research-button" type="button" aria-pressed={labView === "performance"} onClick={() => setLabView("performance")}>Historical Performance</button>
+        <button className="research-button" type="button" aria-pressed={labView === "returns"} onClick={() => setLabView("returns")}>Return Breakdown</button>
+      </div>
+      {labView === "returns" ? <ReturnBreakdown apiUrl={apiUrl} tickers={request.stocks} initial={initialReturn} /> : <>
       <form className="financial-statement-toolbar performance-controls" onSubmit={runComparison}>
         <label className="screener-filter">
           <span>Stocks or ETFs</span>
@@ -262,6 +272,7 @@ export default function PerformanceLab({ apiUrl }) {
           </section>
         </>
       )}
+      </>}
     </section>
   );
 }

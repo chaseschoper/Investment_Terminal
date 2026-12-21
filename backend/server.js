@@ -21,6 +21,7 @@ const nodemailer = require("nodemailer");
 
 const Stock = require("./models/Stock");
 const User = require("./models/User");
+const { registerResearchTools } = require("./researchTools");
 const EarningsCall = require("./models/EarningsCall");
 
 dns.setDefaultResultOrder("ipv4first");
@@ -1133,6 +1134,7 @@ return res.status(401).json({ error: "Invalid token" });
 const toSafeUser = (user) => {
   const plainUser = user?.toObject ? user.toObject() : { ...(user || {}) };
   delete plainUser.password;
+  delete plainUser.thesisRules;
   delete plainUser.passwordResetToken;
   delete plainUser.passwordResetExpires;
   return plainUser;
@@ -16519,6 +16521,13 @@ app.get("/api/dividend-lab/:ticker", async (req, res) => {
       freeCashFlow: toNumberOrNull(cash.freeCashFlow)
     } : null
   });
+});
+
+registerResearchTools(app, {
+  authMiddleware,
+  User,
+  isBlocked: isBlockedStockOnlySymbol,
+  getFmpFastData
 });
 
 app.get("/api/performance-history", async (req, res) => {

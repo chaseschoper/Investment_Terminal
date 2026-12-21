@@ -1,5 +1,13 @@
 const mongoose = require("mongoose");
 
+const ThesisRuleSchema = new mongoose.Schema({
+  symbol: { type: String, required: true },
+  metric: { type: String, required: true },
+  direction: { type: String, enum: ["atLeast", "atMost"], required: true },
+  threshold: { type: Number, required: true },
+  note: { type: String, default: "", maxlength: 240 },
+});
+
 const UserSchema = new mongoose.Schema({
   username: {
     type: String,
@@ -81,6 +89,8 @@ const UserSchema = new mongoose.Schema({
     type: Object,
     default: {},
   },
+
+  thesisRules: { type: [ThesisRuleSchema], default: [] },
 
   savedDataUpdatedAt: {
     type: Date,
