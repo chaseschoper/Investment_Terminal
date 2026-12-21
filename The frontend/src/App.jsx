@@ -17271,10 +17271,16 @@ return (
 
 {activePage === "comparison" && comparisonSection}
 {activePage === "performance-lab" && <PerformanceLab apiUrl={API_URL} />}
-{activePage === "guidance-scorecard" && <GuidanceScorecard />}
+{activePage === "guidance-scorecard" && <GuidanceScorecard apiUrl={API_URL} />}
 {activePage === "thesis-tracker" && (
   <ThesisTracker key={getUserStorageId(user)} apiUrl={API_URL} token={user ? localStorage.getItem("token") : null}
-    onSignIn={() => requireAuth("Sign in to save your thesis rules.")} />
+    onSignIn={() => {
+      setAuthPrompt("Sign in to access your saved thesis rules.");
+      setAuthMessage("");
+      setIsLogin(true);
+      setIsRecoveringPassword(false);
+      setShowAuth(true);
+    }} />
 )}
 {activePage === "congressional-trades" && <CongressionalTrades apiUrl={API_URL} />}
 {activePage === "institutional-holdings" && <InstitutionalHoldings apiUrl={API_URL} />}

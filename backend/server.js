@@ -22,6 +22,7 @@ const nodemailer = require("nodemailer");
 const Stock = require("./models/Stock");
 const User = require("./models/User");
 const { registerResearchTools } = require("./researchTools");
+const { registerGuidanceScorecard } = require("./guidanceScorecard");
 const EarningsCall = require("./models/EarningsCall");
 
 dns.setDefaultResultOrder("ipv4first");
@@ -16522,6 +16523,8 @@ app.get("/api/dividend-lab/:ticker", async (req, res) => {
     } : null
   });
 });
+
+registerGuidanceScorecard(app, { resolveSecCikForTicker, getFmpFastData, isBlocked: isBlockedStockOnlySymbol });
 
 registerResearchTools(app, {
   authMiddleware,

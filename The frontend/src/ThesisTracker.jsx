@@ -13,16 +13,59 @@ const dayLabel = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeZon
 const valueLabel = (value, unit) => unit === "USD" ? `$${format.format(value)}` : `${format.format(value)}%`;
 const dateLabel = (date) => dayLabel.format(new Date(date + "T00:00:00Z"));
 
+const BROWSER_RULES_KEY = "mrktrally-thesis-guest-v1";
+
+function browserRules(path, options) {
+  if (!options.method) {
+    const saved = JSON.parse(localStorage.getItem(BROWSER_RULES_KEY) || "[]");
+    return { rules: Array.isArray(saved) ? saved : [] };
+  }
+  const { rules } = browserRules("", {});
+  const id = path.slice(1);
+  if (options.method === "DELETE") {
+    localStorage.setItem(BROWSER_RULES_KEY, JSON.stringify(rules.filter((item) => item._id !== id)));
+    return null;
+  }
+  if (options.method === "POST" && rules.length >= 100) throw new Error("Remove a saved rule before adding another.");
+  const rule = { ...JSON.parse(options.body), _id: id || crypto.randomUUID() };
+  const next = id ? rules.map((item) => item._id === id ? rule : item) : [...rules, rule];
+  localStorage.setItem(BROWSER_RULES_KEY, JSON.stringify(next));
+  return { rule };
+}
+
 async function requestRules(apiUrl, token, path = "", options = {}, signal) {
-  const response = await fetch(`${apiUrl}/api/thesis-rules${path}`, {
-    ...options,
-    signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(10000)]) : AbortSignal.timeout(10000),
-    headers: { Authorization: `Bearer ${token}`, ...(options.body ? { "Content-Type": "application/json" } : {}) }
-  });
-  if (response.status === 204) return null;
-  const data = await response.json().catch(() => null);
-  if (!response.ok || !data) throw new Error(data?.error || "Thesis Tracker is temporarily unavailable.");
-  return data;
+  const quarter = path.startsWith("/quarter/");
+  if (!token && !quarter) return browserRules(path, options);
+  const controller = new AbortController();
+  const relayAbort = () => controller.abort();
+  if (signal?.aborted) relayAbort();
+  signal?.addEventListener("abort", relayAbort, { once: true });
+  const timeout = window.setTimeout(relayAbort, 10000);
+  try {
+    const endpoint = quarter ? `/api/thesis-metrics/${path.slice("/quarter/".length)}` : `/api/thesis-rules${path}`;
+    const response = await fetch(apiUrl + endpoint, {
+      ...options, signal: controller.signal,
+      headers: {
+        ...(!quarter && token ? { Authorization: `Bearer ${token}` } : {}),
+        ...(options.body ? { "Content-Type": "application/json" } : {})
+      }
+    });
+    if (response.status === 204) return null;
+    if (response.status === 401) {
+      const error = new Error("Your sign-in expired. Sign in again to access your account’s rules.");
+      error.status = 401;
+      throw error;
+    }
+    const data = await response.json().catch(() => null);
+    if (!response.ok || !data) throw new Error(data?.error || "Thesis Tracker is temporarily unavailable.");
+    return data;
+  } catch (error) {
+    if (controller.signal.aborted && !signal?.aborted) throw new Error("The request timed out. Try again.", { cause: error });
+    throw error;
+  } finally {
+    window.clearTimeout(timeout);
+    signal?.removeEventListener("abort", relayAbort);
+  }
 }
 
 function RuleCard({ rule, result, checked, busy, onEdit, onRemove }) {
@@ -49,9 +92,9 @@ function RuleCard({ rule, result, checked, busy, onEdit, onRemove }) {
   </article>;
 }
 
-function SavedRules({ apiUrl, token }) {
+function SavedRules({ apiUrl, token, onSignIn }) {
   const [rules, setRules] = useState(null);
-  const [rulesError, setRulesError] = useState("");
+  const [rulesError, setRulesError] = useState(null);
   const [readVersion, setReadVersion] = useState(0);
   const [checkVersion, setCheckVersion] = useState(0);
   const [checks, setChecks] = useState({});
@@ -65,7 +108,7 @@ function SavedRules({ apiUrl, token }) {
     const controller = new AbortController();
     requestRules(apiUrl, token, "", {}, controller.signal)
       .then(({ rules: saved }) => { if (!controller.signal.aborted) setRules(saved); })
-      .catch((error) => { if (!controller.signal.aborted) setRulesError(error.message); });
+      .catch((error) => { if (!controller.signal.aborted) setRulesError(error); });
     return () => controller.abort();
   }, [apiUrl, token, readVersion]);
 
@@ -111,6 +154,7 @@ function SavedRules({ apiUrl, token }) {
       setForm(EMPTY_RULE);
     } catch (error) {
       setMessage(error.message);
+      if (error.status === 401) setRulesError(error);
     } finally {
       setBusy(false);
     }
@@ -126,17 +170,21 @@ function SavedRules({ apiUrl, token }) {
       setRemoveId("");
     } catch (error) {
       setMessage(error.message);
+      if (error.status === 401) setRulesError(error);
     } finally {
       setBusy(false);
     }
   }
 
   if (rulesError) return <div className="performance-panel">
-    <p role="alert">{rulesError}</p>
-    <button type="button" className="research-button" onClick={() => {
-      setRulesError("");
-      setReadVersion((version) => version + 1);
-    }}>Retry</button>
+    <p role="alert">{rulesError.message}</p>
+    <div className="research-actions">
+      {rulesError.status === 401 && <button type="button" className="stock-search-button" onClick={onSignIn}>Sign in again</button>}
+      <button type="button" className="research-button" onClick={() => {
+        setRulesError(null);
+        setReadVersion((version) => version + 1);
+      }}>Retry</button>
+    </div>
   </div>;
   if (!rules) return <p role="status">Loading your thesis rules…</p>;
 
@@ -192,9 +240,10 @@ export default function ThesisTracker({ apiUrl, token, onSignIn }) {
         <p>Set the financial targets that matter to your investment thesis and check them against the latest quarterly results.</p>
       </div>
     </header>
-    {token ? <SavedRules apiUrl={apiUrl} token={token} /> : <div className="performance-panel">
-      <p>Sign in to save private rules and check them across devices.</p>
-      <button type="button" className="stock-search-button" onClick={onSignIn}>Sign in</button>
+    {!token && <div className="research-result-header">
+      <p className="research-muted">Guest rules stay in this browser. Sign in to use your account’s rules across devices.</p>
+      <button type="button" className="research-button" onClick={onSignIn}>Sign in</button>
     </div>}
+    <SavedRules key={token || "guest"} apiUrl={apiUrl} token={token} onSignIn={onSignIn} />
   </section>;
 }

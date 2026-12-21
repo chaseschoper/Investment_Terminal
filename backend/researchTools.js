@@ -159,16 +159,18 @@ function registerResearchTools(app, { authMiddleware, User, isBlocked, getFmpFas
     if (!rule) return res.status(400).json({ error: "Enter a valid stock symbol and threshold." });
     const user = await User.findOneAndUpdate(
       { _id: req.user._id, "thesisRules.99": { $exists: false } },
-      { $push: { thesisRules: rule } }, { new: true, runValidators: true }
+      { $push: { thesisRules: rule } }, { returnDocument: "after", runValidators: true }
     ).select("thesisRules");
     if (!user) return res.status(409).json({ error: "Remove a saved rule before adding another. Each account can save 100 rules." });
     return res.status(201).json({ rule: user.thesisRules.at(-1) });
   });
-  router.get("/quarter/:symbol", async (req, res) => {
+  const getThesisQuarter = async (req, res) => {
     const symbol = req.params.symbol.toUpperCase();
     if (!validSymbol(symbol)) return res.status(400).json({ error: "Enter a valid stock symbol." });
     return res.json({ quarter: latestMetrics(await fetchQuarters(symbol, 8), marketDate()) });
-  });
+  };
+  app.get("/api/thesis-metrics/:symbol", getThesisQuarter);
+  router.get("/quarter/:symbol", getThesisQuarter);
   router.patch("/:id", async (req, res) => {
     const rule = cleanRule(req.body, isBlocked);
     const { id } = req.params;
@@ -176,7 +178,7 @@ function registerResearchTools(app, { authMiddleware, User, isBlocked, getFmpFas
     const user = await User.findOneAndUpdate(
       { _id: req.user._id, "thesisRules._id": id },
       { $set: Object.fromEntries(Object.entries(rule).map(([key, value]) => [`thesisRules.$.${key}`, value])) },
-      { new: true, runValidators: true }
+      { returnDocument: "after", runValidators: true }
     ).select("thesisRules");
     if (!user) return res.status(404).json({ error: "This rule is no longer available." });
     return res.json({ rule: user.thesisRules.id(id) });

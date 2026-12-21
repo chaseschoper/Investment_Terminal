@@ -87,6 +87,7 @@
 .research-method summary { width: fit-content; color: #9cd4f6; cursor: pointer; font-size: .9rem; }
 .research-method p { margin-bottom: 0; }
 .thesis-note { color: #acc2d7; white-space: pre-wrap; }
+.guidance-search { grid-template-columns: minmax(0, 245px) auto; width: fit-content; max-width: 100%; margin: 0 0 18px; }
 .guidance-header { margin-top: 0; }
 .guidance-header p { margin: 4px 0; }
 .guidance-counts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
