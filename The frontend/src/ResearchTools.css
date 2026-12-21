@@ -94,3 +94,8 @@
 @media (max-width: 380px) {
   .return-step { grid-template-columns: 68px minmax(0, 1fr) 69px; gap: 5px; font-size: .75rem; }
 }
+
+.research-image-action { display: inline-flex; flex-direction: column; align-items: flex-start; gap: 4px; max-width: 100%; }
+.research-image-button { white-space: nowrap; font-size: .85rem; }
+.research-image-error { color: #ff9eb1; font-size: .8rem; }
+.research-image-toolbar { margin: 10px 0 14px; }

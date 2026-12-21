@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import ResearchImage from "./ResearchImage";
 import "./PerformanceLab.css";
 import "./ResearchLabs.css";
 
@@ -149,8 +150,8 @@ export function ResearchLab({ apiUrl, kind }) {
       {!current && <p className="performance-notice" role="status">Loading {request.symbol}…</p>}
       {current?.error && <p className="performance-notice" role="status">{current.error}</p>}
       {current?.data && (dividend
-        ? <DividendResults data={current.data} />
-        : <EarningsResults symbol={request.symbol} data={current.data} />)}
+        ? <DividendResults apiUrl={apiUrl} data={current.data} />
+        : <EarningsResults apiUrl={apiUrl} symbol={request.symbol} data={current.data} />)}
     </section>
   );
 }
@@ -175,7 +176,7 @@ function LabChart({ data, bars, formatter, label }) {
   );
 }
 
-function DividendResults({ data }) {
+function DividendResults({ apiUrl, data }) {
   const [shares, setShares] = useState("100");
   const { rows, asOf, coverage, symbol } = data;
   const summary = buildDividendSummary(rows, asOf);
@@ -192,8 +193,49 @@ function DividendResults({ data }) {
   };
   const shareCount = shares.trim() !== "" && Number(shares) >= 0 ? Number(shares) : null;
 
+  const annualIncome = summary.annualized !== null && shareCount !== null ? summary.annualized * shareCount : null;
+  const bars = [
+    { key: "regular", color: "#36dfbd", label: "Regular", type: "bar", stack: "dividends" },
+    { key: "special", color: "#f5bd68", label: "Special", type: "bar", stack: "dividends" },
+    { key: "other", color: "#67aaff", label: "Other", type: "bar", stack: "dividends" }
+  ];
+  const exportDividend = () => ({
+    title: "Dividend Lab", subtitle: `${symbol} · Through ${dateLabel(asOf)}`,
+    filename: `${symbol}-dividend-lab`, companies: [{ symbol }],
+    blocks: [
+      {
+        type: "stats", title: "Payout and coverage",
+        items: [
+          ["Latest regular payout", displayNumber(summary.latest?.amount)],
+          ["Regular payout frequency", summary.latest?.frequency || "—"],
+          ["Latest regular ex-date", dateLabel(summary.latest?.date)],
+          ["Estimated annual income", displayNumber(annualIncome)],
+          ["Shares held", shareCount ?? "—"],
+          ["Common dividends paid", displayNumber(coverage?.paid, financialMoney)],
+          ["Share of net income", coverageValue(coverage?.earnings)],
+          ["Share of free cash flow", coverageValue(coverage?.freeCashFlow)],
+          ["Coverage fiscal year end", dateLabel(coverage?.date)]
+        ]
+      },
+      {
+        type: "chart", title: "Annual dividends per share", xKey: "year", rows: summary.annual, series: bars,
+        format: (value) => money.format(value)
+      },
+      {
+        type: "table", title: "Dividend history",
+        columns: ["Ex-dividend date", "Payment date", "Type", "Per share", "Split-adjusted", "Regular payout change"],
+        rows: rows.slice(0, 32).map((row) => [
+          dateLabel(row.date), dateLabel(row.paymentDate), row.frequency || "—", displayNumber(row.amount),
+          displayNumber(row.adjusted), percent(summary.changes.get(row))
+        ])
+      }
+    ],
+    footer: "Annual chart uses split-adjusted dividends · Current year may be partial"
+  });
+
   return (
     <>
+      <div className="research-actions research-image-toolbar"><ResearchImage apiUrl={apiUrl} make={exportDividend} /></div>
       <div className="performance-summary research-lab-summary">
         <article>
           <div className="performance-symbol">{symbol} latest regular payout</div>
@@ -202,7 +244,7 @@ function DividendResults({ data }) {
         </article>
         <article>
           <div className="performance-symbol">Estimated annual income</div>
-          <strong>{displayNumber(summary.annualized !== null && shareCount !== null ? summary.annualized * shareCount : null)}</strong>
+          <strong>{displayNumber(annualIncome)}</strong>
           <label className="screener-filter"><span>Shares held</span>
             <input type="number" min="0" step="any" value={shares} onChange={(event) => setShares(event.target.value)} />
           </label>
@@ -221,11 +263,7 @@ function DividendResults({ data }) {
         <h3>Annual dividends per share</h3>
         <LabChart label="Annual dividends per share" formatter={(value) => money.format(value)}
           data={summary.annual.map((row) => ({ ...row, label: row.year }))}
-          bars={[
-            { key: "regular", color: "#36dfbd", name: "Regular", stack: "dividends" },
-            { key: "special", color: "#f5bd68", name: "Special", stack: "dividends" },
-            { key: "other", color: "#67aaff", name: "Other", stack: "dividends" }
-          ]} />
+          bars={bars.map((bar) => ({ ...bar, name: bar.label }))} />
         <p>Split-adjusted amounts grouped by ex-dividend year through {dateLabel(asOf)}. The current year may be partial.</p>
       </section>}
       <section className="performance-panel">
@@ -247,7 +285,7 @@ function DividendResults({ data }) {
   );
 }
 
-function EarningsResults({ data, symbol }) {
+function EarningsResults({ apiUrl, data, symbol }) {
   const [metric, setMetric] = useState("eps");
   const rows = data.rows;
   const formatter = metric === "eps" ? money : compact;
@@ -258,8 +296,40 @@ function EarningsResults({ data, symbol }) {
     actual: row[metric + "Actual"],
     estimate: row[metric + "Estimated"]
   }));
+  const reports = rows.map((row) => ({ row, reaction: earningsReaction(row, data.history) }));
+  const exportEarnings = () => ({
+    title: "Earnings Lab", subtitle: `${symbol} · Latest report ${dateLabel(latest.date)}`,
+    filename: `${symbol}-earnings-lab`, companies: [{ symbol }],
+    blocks: [
+      {
+        type: "stats", title: "Latest earnings report",
+        items: [
+          ["EPS surprise", percent(latest.epsSurprisePercent)], ["EPS actual", displayNumber(latest.epsActual)],
+          ["EPS estimate", displayNumber(latest.epsEstimated)], ["Revenue surprise", percent(latest.revenueSurprisePercent)],
+          ["Revenue actual", displayNumber(latest.revenueActual, compact)], ["Revenue estimate", displayNumber(latest.revenueEstimated, compact)]
+        ]
+      },
+      {
+        type: "chart", title: `${metric === "eps" ? "EPS" : "Revenue"} actual vs. estimate`, rows: chart,
+        format: (value) => formatter.format(value),
+        series: [{ key: "estimate", label: "Estimate", color: "#67aaff", type: "bar" }, { key: "actual", label: "Actual", color: "#36dfbd", type: "bar" }]
+      },
+      {
+        type: "table", title: "Earnings reports and price moves",
+        columns: ["Report date", "EPS actual", "EPS estimate", "EPS surprise", "Revenue actual", "Revenue estimate", "Revenue surprise", "Price move"],
+        rows: reports.map(({ row, reaction }) => [
+          dateLabel(row.date), displayNumber(row.epsActual), displayNumber(row.epsEstimated), percent(row.epsSurprisePercent),
+          displayNumber(row.revenueActual, compact), displayNumber(row.revenueEstimated, compact), percent(row.revenueSurprisePercent),
+          percent(reaction?.value)
+        ])
+      }
+    ],
+    footer: "Price moves use closes around the earnings release"
+  });
+
   return (
     <>
+      <div className="research-actions research-image-toolbar"><ResearchImage apiUrl={apiUrl} make={exportEarnings} /></div>
       <div className="performance-summary research-lab-summary">
         <article><div className="performance-symbol">{symbol} latest report</div><strong>{dateLabel(latest.date)}</strong></article>
         <article><div className="performance-symbol">EPS surprise</div><strong>{percent(latest.epsSurprisePercent)}</strong><small>{displayNumber(latest.epsActual)} actual · {displayNumber(latest.epsEstimated)} estimated</small></article>
@@ -287,8 +357,7 @@ function EarningsResults({ data, symbol }) {
         <div className="performance-table-wrap">
           <table>
             <thead><tr><th scope="col">Report date</th><th scope="col">EPS actual</th><th scope="col">EPS estimate</th><th scope="col">EPS surprise</th><th scope="col">Revenue actual</th><th scope="col">Revenue estimate</th><th scope="col">Revenue surprise</th><th scope="col">Price move</th></tr></thead>
-            <tbody>{rows.map((row) => {
-              const reaction = earningsReaction(row, data.history);
+            <tbody>{reports.map(({ row, reaction }) => {
               return (
                 <tr key={row.date}>
                   <th scope="row">{dateLabel(row.date)}</th>

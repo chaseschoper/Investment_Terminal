@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import ResearchImage from "./ResearchImage";
 
 const SYMBOL = /^[A-Z0-9][A-Z0-9.-]{0,11}$/;
 const dollars = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 4 });
@@ -32,58 +33,34 @@ function bridgeScale(steps) {
   return (value) => (value - min) / Math.max(1, max - min);
 }
 
-function downloadCard(result) {
-  const canvas = document.createElement("canvas");
-  canvas.width = 1200;
-  canvas.height = 675;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) throw new Error("Chart export is unavailable.");
-  const gradient = ctx.createLinearGradient(0, 0, 1200, 675);
-  gradient.addColorStop(0, "#102d36");
-  gradient.addColorStop(1, "#0b1220");
-  ctx.fillStyle = gradient;
-  ctx.fillRect(0, 0, 1200, 675);
-  const drawText = (content, x, y, size, color, weight = 500) => {
-    ctx.font = `${weight} ${size}px system-ui, sans-serif`;
-    ctx.fillStyle = color;
-    ctx.fillText(content, x, y);
+function returnImage(result) {
+  return {
+    title: "Return Breakdown",
+    subtitle: `${dateRange(result)} · Split-adjusted price return`,
+    filename: `return-breakdown-${result.rows.map(({ symbol }) => symbol).join("-")}`,
+    companies: result.rows.map(({ symbol }) => ({ symbol })),
+    blocks: [
+      {
+        type: "table", title: "Starting and ending fundamentals", columns: ["Ticker", "Start price", "End price", "Start TTM EPS", "End TTM EPS", "EPS growth", "Start P/E", "End P/E"],
+        rows: result.rows.map((row) => [
+          { symbol: row.symbol }, dollars.format(row.startPrice), dollars.format(row.endPrice),
+          Number.isFinite(row.startEps) ? dollars.format(row.startEps) : "—",
+          Number.isFinite(row.endEps) ? dollars.format(row.endEps) : "—",
+          Number.isFinite(row.epsGrowth) ? percent(row.epsGrowth) : "—",
+          Number.isFinite(row.startPe) ? pe(row.startPe) : "—",
+          Number.isFinite(row.endPe) ? pe(row.endPe) : "—"
+        ])
+      },
+      ...result.rows.map((row) => ({
+        type: "bridge", title: `${row.symbol} · ${percent(row.priceReturn)} price return`,
+        rows: bridgeSteps(row).map((step) => ({
+          ...step, text: step.label === "Price return" ? percent(step.value) : signed(step.value) + " pp",
+          color: step.label === "Price return" ? "#79b4ff" : step.value < 0 ? "#ff819a" : "#56dfb4"
+        }))
+      }))
+    ],
+    footer: "Price return excludes dividends · TTM EPS uses the four prior filed quarters · Source: FMP"
   };
-  drawText("MRKTRALLY   /   PERFORMANCE LAB", 64, 70, 21, "#67e8cf", 750);
-  drawText("Return Breakdown", 64, 142, 54, "#f4f8ff", 760);
-  drawText(dateRange(result), 64, 187, 24, "#b6c9db");
-  const commonScale = bridgeScale(result.rows.flatMap(bridgeSteps));
-  const cardWidth = result.rows.length === 1 ? 700 : 515;
-  result.rows.forEach((row, index) => {
-    const x = 64 + index * 556;
-    drawText(row.symbol, x, 255, 30, "#f4f8ff", 750);
-    const barX = x + 155;
-    const barWidth = cardWidth - 270;
-    bridgeSteps(row).forEach(({ label, value, start, end }, stepIndex) => {
-      const y = 299 + stepIndex * 63;
-      const color = label === "Price return" ? "#79b4ff" : value < 0 ? "#ff819a" : "#56dfb4";
-      drawText(label, x, y + 19, 21, "#b6c9db");
-      ctx.fillStyle = "#26394b";
-      ctx.fillRect(barX, y + 4, barWidth, 15);
-      ctx.fillStyle = color;
-      ctx.fillRect(barX + commonScale(Math.min(start, end)) * barWidth, y + 2,
-        Math.max(2, Math.abs(commonScale(end) - commonScale(start)) * barWidth), 19);
-      drawText(label === "Price return" ? percent(value) : signed(value) + " pp", barX + barWidth + 14, y + 19, 21, color, 740);
-    });
-    if (row.startPe !== undefined) {
-      drawText(`Trailing P/E  ${pe(row.startPe)} to ${pe(row.endPe)}`, x, 512, 20, "#b6c9db");
-    }
-  });
-  drawText("Split-adjusted price return · Excludes dividends · Source: FMP", 64, 593, 19, "#b6c9db");
-  drawText("mrktrally.com", 64, 632, 20, "#67e8cf", 700);
-  canvas.toBlob((blob) => {
-    if (!blob) return;
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement("a");
-    anchor.href = url;
-    anchor.download = `mrktrally-return-breakdown-${result.rows.map(({ symbol }) => symbol.toLowerCase()).join("-")}.png`;
-    anchor.click();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-  }, "image/png");
 }
 
 function Bridge({ row, scale }) {
@@ -201,10 +178,7 @@ export default function ReturnBreakdown({ apiUrl, tickers, initial }) {
               setShareStatus({ request, message: "Copy this link", link });
             }
           }}>Copy link</button>
-          <button className="research-button" type="button" onClick={() => {
-            try { downloadCard(result); }
-            catch { setShareStatus({ request, message: "The chart image couldn’t be created." }); }
-          }}>Download PNG</button>
+          <ResearchImage apiUrl={apiUrl} make={() => returnImage(result)} />
         </div>
       </div>
       {shareStatus?.request === request && <p role="status">{shareStatus.message} {shareStatus.link && <a href={shareStatus.link}>{shareStatus.link}</a>}</p>}

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import {
   CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis
 } from "recharts";
+import ResearchImage from "./ResearchImage";
 import ReturnBreakdown from "./ReturnBreakdown";
 import { readReturnLink } from "./returnLink";
 import "./PerformanceLab.css";
@@ -139,6 +140,39 @@ export default function PerformanceLab({ apiUrl }) {
   const isDrawdown = view === "drawdown";
   const plotValue = isDrawdown ? percent : (value) => money.format(value);
   const returnLabel = request.mode === "adjusted" ? "Dividend-adjusted return" : "Price return";
+  const chartTitle = isDrawdown ? "Drawdown from peak" : "Growth of $10,000";
+  const exportPerformance = () => ({
+    title: "Historical Performance",
+    subtitle: `${dateLabel(performance.start)} – ${dateLabel(performance.end)} · ${returnLabel}`,
+    filename: `performance-${years}y-${request.benchmark}`,
+    companies: symbols.map((symbol) => ({ symbol, name: symbol === request.benchmark ? "Benchmark" : "" })),
+    blocks: [
+      {
+        type: "chart", title: chartTitle,
+        rows: performance.points.map((point) => ({
+          label: point.date.slice(0, 7),
+          ...Object.fromEntries(symbols.map((symbol, index) => [symbol, (isDrawdown ? point.drawdowns : point.values)[index]]))
+        })),
+        series: symbols.map((symbol, index) => ({ key: symbol, label: symbol, color: seriesColor(index), dashed: symbol === request.benchmark })),
+        format: plotValue
+      },
+      {
+        type: "table", title: "Performance summary", columns: ["Ticker", "Role", "Ending value", "Period return", "Max drawdown"],
+        rows: symbols.map((symbol, index) => [
+          { symbol }, symbol === request.benchmark ? "Benchmark" : "Comparison", money.format(performance.ending[index]),
+          percent((performance.ending[index] / STARTING_VALUE - 1) * 100), percent(performance.worst[index])
+        ])
+      },
+      {
+        type: "table", title: "Calendar-year returns", columns: ["Year", ...symbols],
+        rows: performance.annual.map(({ year, returns }) => [
+          year + ([performance.start.slice(0, 4), performance.end.slice(0, 4)].includes(year) ? "*" : ""),
+          ...returns.map(percent)
+        ])
+      }
+    ],
+    footer: "* First and last years cover only dates inside the comparison window · Source: FMP"
+  });
 
   return (
     <section className="performance-lab" aria-labelledby="performance-lab-title">
@@ -225,10 +259,11 @@ export default function PerformanceLab({ apiUrl }) {
           <section className="performance-panel" aria-labelledby="performance-chart-title">
             <div className="performance-toolbar">
               <div>
-                <h3 id="performance-chart-title">{isDrawdown ? "Drawdown from peak" : "Growth of $10,000"}</h3>
+                <h3 id="performance-chart-title">{chartTitle}</h3>
                 <p>{dateLabel(performance.start)} – {dateLabel(performance.end)} · Shared trading dates</p>
               </div>
-              <div role="group" aria-label="Chart view">
+              <div className="research-actions" role="group" aria-label="Chart view">
+                <ResearchImage apiUrl={apiUrl} make={exportPerformance} />
                 <button type="button" aria-pressed={!isDrawdown} onClick={() => setView("growth")}>Growth</button>
                 <button type="button" aria-pressed={isDrawdown} onClick={() => setView("drawdown")}>Drawdown</button>
               </div>

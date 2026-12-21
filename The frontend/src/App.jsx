@@ -1,3 +1,4 @@
+import ResearchImage from "./ResearchImage";
 import {
   ResponsiveContainer,
   BarChart,
@@ -10817,453 +10818,42 @@ const earningsWeekLabel = displayedCalendar?.weekStart && displayedCalendar?.wee
     })}`
   : "This week";
 const earningsSnapshotDays = calendarMode === "earnings"
-  ? displayedCalendarDays
-      .filter((day) => {
-        const weekday = new Date(`${day.date}T12:00:00`).getDay();
-        return day.events?.length || (weekday >= 1 && weekday <= 5);
-      })
-      .map((day) => {
-        const date = new Date(`${day.date}T12:00:00`);
-        const visibleEvents = [...(day.events || [])]
-          .filter((event) => event?.symbol)
-          .slice(0, 20);
-        return {
-          date: day.date,
-          weekday: date.toLocaleDateString(undefined, { weekday: "long" }),
-          shortDate: date.toLocaleDateString(undefined, { month: "short", day: "numeric" }),
-          events: visibleEvents
-        };
-      })
-  : [];
-const earningsSnapshotWeekdays = earningsSnapshotDays
-  .filter((day) => {
-    const weekday = new Date(`${day.date}T12:00:00`).getDay();
-    return weekday >= 1 && weekday <= 5;
-  })
-  .slice(0, 5);
-const getCanvasImageUrls = (src) => {
-  if (!src || typeof src !== "string") return [];
-  if (src.startsWith("/")) return [src];
-  const apiRoot = String(API_URL || "").replace(/\/$/, "");
-  const proxyBase = apiRoot.endsWith("/api") ? apiRoot : `${apiRoot}/api`;
-
-  try {
-    const sourceUrl = new URL(src, window.location.origin);
-    const apiUrl = new URL(proxyBase, window.location.origin);
-    const apiPath = apiUrl.pathname.replace(/\/$/, "");
-    if (sourceUrl.origin === apiUrl.origin && sourceUrl.pathname.startsWith(apiPath)) {
-      return [src];
-    }
-  } catch {
-    // Keep proxy/direct fallback for malformed external URLs.
-  }
-
-  const proxyUrl = `${proxyBase}/image-proxy?url=${encodeURIComponent(src)}`;
-  return [proxyUrl, src].filter((url, index, list) => url && list.indexOf(url) === index);
-};
-const loadCanvasImageFromUrl = async (imageUrl) => {
-  const controller = new AbortController();
-  const timeout = window.setTimeout(() => controller.abort(), 4500);
-
-  try {
-    const response = await fetch(imageUrl, {
-      cache: "force-cache",
-      signal: controller.signal
-    });
-    if (!response.ok) return null;
-    const contentType = String(response.headers.get("content-type") || "").toLowerCase();
-    if (contentType && !contentType.includes("image") && !contentType.includes("octet-stream")) return null;
-    const blob = await response.blob();
-    if (!blob.size) return null;
-    const objectUrl = URL.createObjectURL(blob);
-    const image = new Image();
-    image.decoding = "async";
-    image.src = objectUrl;
-    await new Promise((resolve, reject) => {
-      image.onload = resolve;
-      image.onerror = reject;
-    });
-    return image;
-  } catch {
-    return null;
-  } finally {
-    window.clearTimeout(timeout);
-  }
-};
-const loadCanvasImage = async (src) => {
-  if (!src || typeof window === "undefined") return null;
-
-  for (const imageUrl of getCanvasImageUrls(src)) {
-    const image = await loadCanvasImageFromUrl(imageUrl);
-    if (image) return image;
-  }
-  return null;
-};
-const loadFirstCanvasImage = async (urls) => {
-  const candidates = [...new Set((Array.isArray(urls) ? urls : [urls]).filter(Boolean))];
-  for (let index = 0; index < candidates.length; index += 4) {
-    const images = await Promise.all(candidates.slice(index, index + 4).map((url) => loadCanvasImage(url)));
-    const image = images.find(Boolean);
-    if (image) return image;
-  }
-  return null;
-};
-const getProviderLogoFromRecord = (record = {}) => (
-  record.logo ||
-  record.logoUrl ||
-  record.image ||
-  record.companyLogo ||
-  record.companyImage ||
-  record.profileImage ||
-  record.profile?.image ||
-  record.company?.image ||
-  ""
-);
-const getWeeklyBoardLogoCandidates = (symbol, providerLogo = "") => {
-  const cleanSymbol = String(symbol || "").trim().toUpperCase();
-  if (!cleanSymbol) return [];
-  const apiRoot = String(API_URL || "").replace(/\/$/, "");
-  const apiBase = apiRoot.endsWith("/api") ? apiRoot : `${apiRoot}/api`;
-  const symbolVariants = [...new Set([
-    cleanSymbol,
-    cleanSymbol.replace(/\./g, "-"),
-    cleanSymbol.replace(/-/g, "."),
-    cleanSymbol.replace(/[.-]/g, ""),
-    cleanSymbol.split(".")[0],
-    cleanSymbol.split("-")[0]
-  ].map((value) => String(value || "").replace(/[^A-Z0-9.-]/g, "")).filter(Boolean))];
-  const proxyLogoUrls = symbolVariants.map((variant) => `${apiBase}/company-logo/${encodeURIComponent(variant)}`);
-  return [
-    ...proxyLogoUrls,
-    providerLogo,
-    ...getCompanyLogoCandidates(cleanSymbol, providerLogo)
-  ].filter((url, index, list) => url && list.indexOf(url) === index);
-};
-const downloadWeeklyEarningsImage = async () => {
-  if (typeof window === "undefined" || typeof document === "undefined") return;
-
-  const posterDays = earningsSnapshotWeekdays;
-  if (!posterDays.length) return;
-
-  if (document.fonts?.ready) {
-    await document.fonts.ready.catch(() => null);
-  }
-
-  const canvas = document.createElement("canvas");
-  const scale = 2;
-  const width = 1800;
-  const height = 1080;
-  canvas.width = width * scale;
-  canvas.height = height * scale;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) return;
-  ctx.scale(scale, scale);
-
-  const drawRoundRect = (x, y, w, h, r) => {
-    const radius = Math.min(r, w / 2, h / 2);
-    ctx.beginPath();
-    ctx.moveTo(x + radius, y);
-    ctx.arcTo(x + w, y, x + w, y + h, radius);
-    ctx.arcTo(x + w, y + h, x, y + h, radius);
-    ctx.arcTo(x, y + h, x, y, radius);
-    ctx.arcTo(x, y, x + w, y, radius);
-    ctx.closePath();
-  };
-  const fillRoundRect = (x, y, w, h, r, fillStyle, strokeStyle = null) => {
-    drawRoundRect(x, y, w, h, r);
-    ctx.fillStyle = fillStyle;
-    ctx.fill();
-    if (strokeStyle) {
-      ctx.strokeStyle = strokeStyle;
-      ctx.lineWidth = 1;
-      ctx.stroke();
-    }
-  };
-  const drawFittedText = (text, x, y, maxWidth, {
-    fontSize = 16,
-    fontWeight = 700,
-    color = "#e5f4ff",
-    align = "left",
-    minFontSize = 9
-  } = {}) => {
-    const value = String(text || "").trim();
-    if (!value) return;
-    let size = fontSize;
-    ctx.textAlign = align;
-    ctx.textBaseline = "middle";
-    ctx.fillStyle = color;
-    ctx.font = `${fontWeight} ${size}px Inter, Arial, sans-serif`;
-    while (size > minFontSize && ctx.measureText(value).width > maxWidth) {
-      size -= 1;
-      ctx.font = `${fontWeight} ${size}px Inter, Arial, sans-serif`;
-    }
-    if (ctx.measureText(value).width <= maxWidth) {
-      ctx.fillText(value, x, y);
-      return;
-    }
-    let clipped = value;
-    while (clipped.length > 2 && ctx.measureText(`${clipped}...`).width > maxWidth) {
-      clipped = clipped.slice(0, -1);
-    }
-    ctx.fillText(`${clipped}...`, x, y);
-  };
-  const drawWrappedText = (text, x, y, maxWidth, lineHeight, maxLines, options = {}) => {
-    const words = String(text || "").trim().split(/\s+/).filter(Boolean);
-    const lines = [];
-    let current = "";
-    ctx.font = `${options.fontWeight || 700} ${options.fontSize || 11}px Inter, Arial, sans-serif`;
-    words.forEach((word) => {
-      const next = current ? `${current} ${word}` : word;
-      if (ctx.measureText(next).width <= maxWidth) {
-        current = next;
-      } else {
-        if (current) lines.push(current);
-        current = word;
-      }
-    });
-    if (current) lines.push(current);
-    lines.slice(0, maxLines).forEach((line, index) => {
-      const suffix = index === maxLines - 1 && lines.length > maxLines ? "..." : "";
-      drawFittedText(`${line}${suffix}`, x, y + index * lineHeight, maxWidth, options);
-    });
-  };
-  const drawImageContained = (image, x, y, size) => {
-    if (!image) return false;
-    const ratio = Math.min(size / image.width, size / image.height);
-    const drawWidth = image.width * ratio;
-    const drawHeight = image.height * ratio;
-    ctx.drawImage(image, x + (size - drawWidth) / 2, y + (size - drawHeight) / 2, drawWidth, drawHeight);
-    return true;
-  };
-  const drawFallbackLogo = (symbol, x, y, size) => {
-    fillRoundRect(x, y, size, size, 8, "#f8fafc", "rgba(17, 24, 39, 0.18)");
-    drawFittedText(symbol.slice(0, 4), x + size / 2, y + size / 2, size - 6, {
-      fontSize: symbol.length > 3 ? 10 : 14,
-      fontWeight: 900,
-      color: "#0f172a",
-      align: "center",
-      minFontSize: 8
-    });
-  };
-
-  const logoEntries = [];
-  posterDays.forEach((day) => {
-    day.events.slice(0, 20).forEach((event) => {
-      const symbol = String(event.symbol || "").toUpperCase();
-      const logoUrls = getWeeklyBoardLogoCandidates(symbol, getProviderLogoFromRecord(event));
-      if (symbol && logoUrls.length) logoEntries.push([symbol, logoUrls]);
-    });
-  });
-  logoEntries.push(["MRKTRALLY", MRKTRALLY_LOGO_SRC]);
-  const logoMap = new Map();
-  await Promise.allSettled(
-    [...new Map(logoEntries).entries()].map(async ([symbol, logoUrls]) => {
-      const image = await loadFirstCanvasImage(logoUrls);
-      if (image) logoMap.set(symbol, image);
+  ? displayedCalendarDays.flatMap((day) => {
+      const date = new Date(`${day.date}T12:00:00`);
+      const weekday = date.getDay();
+      const events = (day.events || []).filter((event) =>
+        event?.symbol && Number.isFinite(event.marketCap) && event.marketCap >= 1_000_000_000
+      );
+      if (!events.length && (weekday === 0 || weekday === 6)) return [];
+      return [{
+        date: day.date,
+        weekday: date.toLocaleDateString(undefined, { weekday: "long" }),
+        shortDate: date.toLocaleDateString(undefined, { month: "short", day: "numeric" }),
+        events
+      }];
     })
-  );
-
-  const background = ctx.createLinearGradient(0, 0, width, height);
-  background.addColorStop(0, "#02070d");
-  background.addColorStop(0.42, "#071522");
-  background.addColorStop(1, "#02050b");
-  ctx.fillStyle = background;
-  ctx.fillRect(0, 0, width, height);
-
-  const leftGlow = ctx.createRadialGradient(210, 120, 30, 210, 120, 560);
-  leftGlow.addColorStop(0, "rgba(20, 184, 166, 0.34)");
-  leftGlow.addColorStop(1, "rgba(20, 184, 166, 0)");
-  ctx.fillStyle = leftGlow;
-  ctx.fillRect(0, 0, width, height);
-
-  const rightGlow = ctx.createRadialGradient(width - 300, 300, 40, width - 300, 300, 620);
-  rightGlow.addColorStop(0, "rgba(37, 99, 235, 0.28)");
-  rightGlow.addColorStop(1, "rgba(37, 99, 235, 0)");
-  ctx.fillStyle = rightGlow;
-  ctx.fillRect(0, 0, width, height);
-
-  ctx.strokeStyle = "rgba(34, 211, 238, 0.07)";
-  ctx.lineWidth = 1;
-  for (let x = 0; x <= width; x += 88) {
-    ctx.beginPath();
-    ctx.moveTo(x, 0);
-    ctx.lineTo(x, height);
-    ctx.stroke();
-  }
-  for (let y = 0; y <= height; y += 78) {
-    ctx.beginPath();
-    ctx.moveTo(0, y);
-    ctx.lineTo(width, y);
-    ctx.stroke();
-  }
-
-  ctx.fillStyle = "rgba(34, 211, 238, 0.035)";
-  ctx.font = "900 230px Inter, Arial, sans-serif";
-  ctx.textAlign = "center";
-  ctx.textBaseline = "middle";
-  ctx.fillText("MRKTRALLY", width / 2, height / 2 + 50);
-
-  fillRoundRect(28, 166, width - 56, height - 248, 18, "rgba(7, 16, 28, 0.88)", "rgba(56, 189, 248, 0.42)");
-  ctx.strokeStyle = "rgba(45, 212, 191, 0.9)";
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.moveTo(40, 166);
-  ctx.lineTo(width - 40, 166);
-  ctx.stroke();
-
-  const brandLogo = logoMap.get("MRKTRALLY");
-  fillRoundRect(44, 32, 70, 70, 14, "#050b14", "rgba(45, 212, 191, 0.42)");
-  drawImageContained(brandLogo, 53, 41, 52);
-  drawFittedText("MrktRally", 130, 66, 300, {
-    fontSize: 36,
-    fontWeight: 900,
-    color: "#f8fafc"
-  });
-  drawFittedText("WEEKLY EARNINGS BOARD", width / 2, 42, 520, {
-    fontSize: 30,
-    fontWeight: 900,
-    color: "#5eead4",
-    align: "center"
-  });
-  drawFittedText(`Top earnings for the week of ${earningsWeekLabel}`, width / 2, 76, 620, {
-    fontSize: 17,
-    fontWeight: 800,
-    color: "#e5f4ff",
-    align: "center"
-  });
-  drawFittedText("A compact daily board of the most important reports from the calendar above.", width / 2, 104, 740, {
-    fontSize: 15,
-    fontWeight: 700,
-    color: "#94a3b8",
-    align: "center"
-  });
-
-  const boardX = 28;
-  const boardY = 166;
-  const boardW = width - 56;
-  const boardH = height - 248;
-  const colW = boardW / 5;
-  const headerH = 54;
-  const rowH = (boardH - headerH) / 10;
-
-  posterDays.forEach((day, dayIndex) => {
-    const x = boardX + dayIndex * colW;
-    ctx.strokeStyle = "rgba(56, 189, 248, 0.18)";
-    ctx.lineWidth = 1;
-    if (dayIndex > 0) {
-      ctx.beginPath();
-      ctx.moveTo(x, boardY);
-      ctx.lineTo(x, boardY + boardH);
-      ctx.stroke();
-    }
-
-    drawFittedText(day.weekday, x + colW / 2, boardY + 18, colW - 22, {
-      fontSize: 17,
-      fontWeight: 900,
-      color: "#f8fafc",
-      align: "center"
-    });
-    drawFittedText(day.shortDate, x + colW / 2, boardY + 42, colW - 22, {
-      fontSize: 11,
-      fontWeight: 900,
-      color: "#7dd3fc",
-      align: "center"
-    });
-
-    const leftEvents = day.events.slice(0, 10);
-    const rightEvents = day.events.slice(10, 20);
-    [leftEvents, rightEvents].forEach((events, sideIndex) => {
-      const sideX = x + sideIndex * (colW / 2);
-      events.forEach((event, rowIndex) => {
-        const symbol = String(event.symbol || "").toUpperCase();
-        const company = event.company || event.name || symbol;
-        const cap = isNumber(event.marketCap)
-          ? formatCalendarMoney(event.marketCap)
-          : isNumber(event.revenueEstimate)
-            ? formatCalendarMoney(event.revenueEstimate)
-            : "Pending";
-        const cellX = sideX + 8;
-        const cellY = boardY + headerH + rowIndex * rowH + 6;
-        const cellW = colW / 2 - 16;
-        const cellH = rowH - 9;
-        const logoSize = Math.min(38, cellH - 16);
-
-        ctx.save();
-        drawRoundRect(cellX, cellY, cellW, cellH, 8);
-        ctx.clip();
-        const cellGradient = ctx.createLinearGradient(cellX, cellY, cellX + cellW, cellY + cellH);
-        cellGradient.addColorStop(0, rowIndex % 2 === 0 ? "rgba(13, 148, 136, 0.18)" : "rgba(15, 23, 42, 0.82)");
-        cellGradient.addColorStop(1, "rgba(15, 23, 42, 0.9)");
-        ctx.fillStyle = cellGradient;
-        ctx.fillRect(cellX, cellY, cellW, cellH);
-        ctx.restore();
-        ctx.strokeStyle = "rgba(56, 189, 248, 0.18)";
-        ctx.lineWidth = 1;
-        drawRoundRect(cellX, cellY, cellW, cellH, 8);
-        ctx.stroke();
-
-        const logoX = cellX + 7;
-        const logoY = cellY + (cellH - logoSize) / 2;
-        fillRoundRect(logoX, logoY, logoSize, logoSize, 8, "#050b14", "rgba(45, 212, 191, 0.35)");
-        const logoImage = logoMap.get(symbol);
-        if (!drawImageContained(logoImage, logoX + 4, logoY + 4, logoSize - 8)) {
-          drawFallbackLogo(symbol, logoX, logoY, logoSize);
-        }
-
-        const textX = logoX + logoSize + 7;
-        const textW = cellX + cellW - textX - 5;
-        drawFittedText(symbol, textX, cellY + 16, textW, {
-          fontSize: 14,
-          fontWeight: 900,
-          color: "#67e8f9"
-        });
-        drawWrappedText(company, textX, cellY + 33, textW, 11, 2, {
-          fontSize: 9,
-          fontWeight: 800,
-          color: "#dbeafe",
-          minFontSize: 8
-        });
-        drawFittedText(cap, textX, cellY + cellH - 9, textW, {
-          fontSize: 9,
-          fontWeight: 900,
-          color: "#94a3b8"
-        });
-      });
-    });
-  });
-
-  drawFittedText("mrktrally.com", 42, height - 38, 300, {
-    fontSize: 13,
-    fontWeight: 800,
-    color: "#e5f4ff"
-  });
-  drawFittedText("Built from the visible MrktRally earnings calendar", width - 42, height - 38, 520, {
-    fontSize: 13,
-    fontWeight: 800,
-    color: "#94a3b8",
-    align: "right"
-  });
-
-  const safeWeekLabel = earningsWeekLabel.replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "").toLowerCase();
-  const downloadCanvas = (targetCanvas) => {
-    const link = document.createElement("a");
-    link.download = `mrktrally-earnings-${safeWeekLabel || "week"}.png`;
-    link.href = targetCanvas.toDataURL("image/png");
-    link.click();
-  };
-
-  try {
-    downloadCanvas(canvas);
-  } catch {
-    const fallbackCanvas = document.createElement("canvas");
-    fallbackCanvas.width = canvas.width;
-    fallbackCanvas.height = canvas.height;
-    const fallbackCtx = fallbackCanvas.getContext("2d");
-    if (!fallbackCtx) return;
-    fallbackCtx.drawImage(canvas, 0, 0);
-    downloadCanvas(fallbackCanvas);
-  }
-};
+  : [];
+const exportEarningsWeek = () => ({
+  title: "Weekly Earnings Calendar",
+  subtitle: `${earningsWeekLabel} · Companies with market caps of $1B or more`,
+  filename: `earnings-calendar-${displayedCalendar?.weekStart || earningsWeekLabel}`,
+  footer: "Market cap as supplied by the calendar · EPS and revenue shown",
+  brandSrc: MRKTRALLY_LOGO_SRC,
+  blocks: [{
+    type: "calendar", title: "Earnings by report date",
+    days: earningsSnapshotDays.map((day) => ({
+      ...day, events: day.events.map((event) => ({
+        symbol: event.symbol,
+        logo: event.logo,
+        company: event.company || event.symbol,
+        cap: formatCalendarMoney(event.marketCap),
+        estimates: `Est. ${formatEstimateEps(event.epsEstimate)} EPS / ${formatCalendarMoney(event.revenueEstimate)} rev.`,
+        actuals: [event.epsActual, event.revenueActual].some(Number.isFinite)
+          ? `Actual ${formatEstimateEps(event.epsActual)} EPS / ${formatCalendarMoney(event.revenueActual)} rev.` : ""
+      }))
+    }))
+  }]
+});
 const latestTreasuryRates = treasuryRates?.latest || treasuryRates?.rows?.[0] || null;
 const previousTreasuryRates = treasuryRates?.rows?.[1] || null;
 const portfolioStockAllocationData = portfolio.map((position, index) => {
@@ -12816,6 +12406,192 @@ const visibleFinancialStatementData = filterFinancialStatementByHistoryRange(
   financialStatementPeriod
 );
 
+const stockImageCompany = () => ({
+  symbol: stockData?.symbol || ticker,
+  name: stockData?.name || stockData?.companyName,
+  logo: stockData?.logo || stockData?.image
+});
+
+const exportAnalystEstimates = () => ({
+  title: "Analyst Estimates",
+  subtitle: `${stockImageCompany().symbol} · Reported results and consensus forecasts`,
+  filename: `${stockImageCompany().symbol}-analyst-estimates`,
+  companies: [stockImageCompany()],
+  brandSrc: MRKTRALLY_LOGO_SRC,
+  blocks: [
+    {
+      type: "table", title: "Fiscal-year estimates",
+      columns: ["Metric", ...estimateYearCards.map((year) => `${year.fiscalYear || year.label} ${year.isActual ? "Actual" : "Estimate"}`)],
+      rows: [
+        ...estimateMetricConfig.map(({ key, label, format }) => [label, ...estimateYearCards.map((year) => format(year[key]))]),
+        ["Revenue analysts", ...estimateYearCards.map((year) => year.numAnalystsRevenue ?? "—")],
+        ["EPS analysts", ...estimateYearCards.map((year) => year.numAnalystsEps ?? "—")]
+      ]
+    },
+    {
+      type: "stats", title: `Next quarter${nextQuarterEstimate.fiscalQuarter ? ` · ${nextQuarterEstimate.fiscalQuarter}` : ""}`,
+      items: [
+        ["Revenue estimate", formatEstimateMoney(nextQuarterEstimate.revenue)],
+        ["EPS estimate", formatEstimateEps(nextQuarterEstimate.eps)],
+        ["Report date", nextQuarterDateLabel || "—"]
+      ]
+    },
+    {
+      type: "table", title: "Estimated year-over-year growth",
+      columns: ["Metric", ...estimateYearCards.slice(1).map(({ fiscalYear }) => String(fiscalYear || "Future"))],
+      rows: estimateYearCards.length > 1
+        ? estimateGrowthRows.map((row) => [row.label, ...row.cells.map(({ value }) => formatPercent(value))]) : []
+    },
+    {
+      type: "table", title: "Latest analyst updates", firstWidth: 295,
+      columns: ["Institution", "Rating", "Price target", "Date"],
+      rows: analystUpdateRows.map((row) => [row.firm, row.latestRating, formatPrice(row.priceTarget), row.date])
+    }
+  ],
+  footer: "Analyst estimates can change"
+});
+
+const exportRevenueMix = () => ({
+  title: "Revenue Mix",
+  subtitle: `${stockImageCompany().symbol} · Latest annual segment disclosures`,
+  filename: `${stockImageCompany().symbol}-revenue-mix`,
+  companies: [stockImageCompany()],
+  brandSrc: MRKTRALLY_LOGO_SRC,
+  blocks: revenueSegmentPanels.map((panel) => ({
+    type: "mix",
+    title: [panel.title, panel.fiscalYear ? `FY ${panel.fiscalYear}` : panel.date, panel.currency, `Total ${formatLargeDollars(panel.total)}`].filter(Boolean).join(" · "),
+    items: panel.segments.map((segment, index) => ({
+      label: segment.label, value: formatLargeDollars(segment.value),
+      share: segment.value / panel.total, color: PORTFOLIO_COLORS[index % PORTFOLIO_COLORS.length]
+    }))
+  }))
+});
+
+const exportFinancialStatement = () => ({
+  title: financialStatementData?.statementLabel || "Financial Statement",
+  subtitle: `${financialStatementTicker} · ${financialStatementPeriod === "quarter" ? "Quarterly" : "Annual"} · ${historyRangeLabel(financialStatementRange)}`,
+  filename: `${financialStatementTicker}-${financialStatementType}-${financialStatementPeriod}`,
+  companies: [getFundamentalCompanyMeta(financialStatementTicker)],
+  brandSrc: MRKTRALLY_LOGO_SRC,
+  blocks: [{
+    type: "table", title: "Statement data", firstWidth: 290,
+    columns: ["Breakdown", ...visibleFinancialStatementData.periods.map(({ label, date }) => date ? `${label} · ${formatShortDate(date)}` : label)],
+    rows: visibleFinancialStatementData.rows.map((row) => [row.label, ...row.values.map((value) => formatStatementValue(value, row))])
+  }],
+  footer: financialStatementData?.source || "Company financial statements"
+});
+
+const exportFundamentalChart = (series) => {
+  const combined = !series;
+  const rows = combined ? combinedFundamentalChartRows : series.rows;
+  const metricLines = combined ? combinedFundamentalChartLines : fundamentalChartTickers.map((symbol, index) => ({
+    key: symbol, label: symbol, indicator: series.indicator, color: getFundamentalSeriesColor(symbol, index)
+  }));
+  const overlay = fundamentalPriceOverlayLines.filter(({ key }) => rows.some((row) => isNumber(row[key])));
+  const lines = [...metricLines, ...overlay];
+  const title = (combined ? "Selected Fundamentals" : series.indicator.label) + (isFundamentalPriceOverlayEnabled ? " plus Price Overlay" : "");
+  return {
+    title,
+    subtitle: `${historyRangeLabel(fundamentalChartRange)} · ${fundamentalChartPeriod === "annual" ? "Annual" : "Quarterly"}`,
+    filename: `${fundamentalChartTickers.join("-")}-${title}`,
+    companies: fundamentalChartTickers.map(getFundamentalCompanyMeta),
+    brandSrc: MRKTRALLY_LOGO_SRC,
+    blocks: [
+      {
+        type: "chart", title: "Historical trend", rows, xKey: "period", format: combined ? formatLargeNumber : (value) => formatFundamentalAxisValue(value, series.indicator),
+        formatRight: formatPrice,
+        series: [
+          ...metricLines.map((line) => ({ ...line, type: fundamentalChartType, connect: true })),
+          ...overlay.map((line) => ({ ...line, axis: "right", connect: true }))
+        ]
+      },
+      {
+        type: "table", title: "Period values", columns: ["Period", ...lines.map((line) => line.label)],
+        rows: rows.map((row) => [row.period, ...lines.map((line) => formatFundamentalChartValue(row[line.key], line.indicator))])
+      }
+    ],
+    footer: overlay.length ? "Stock price uses the right axis" : "Company financial statements"
+  };
+};
+
+const exportDcf = () => {
+  const advanced = dcfMode === "advanced";
+  const data = advanced ? dcfAdvancedData : dcfData;
+  const fairValue = dcfProjection?.fairValuePerShare;
+  const marketPrice = data.quote?.price;
+  const upside = (value) => isNumber(value) && marketPrice > 0
+    ? formatSignedPercent((value / marketPrice - 1) * 100) : "N/A";
+  const advancedModel = advanced ? dcfAdvancedCustomProjection : null;
+  const standardStats = [
+    ["Current price", formatPrice(marketPrice)],
+    ["MrktRally fair value", formatPrice(data.fmpDcf?.fairValue)],
+    ["MrktRally upside / downside", upside(data.fmpDcf?.fairValue)],
+    ["Custom fair value", formatPrice(fairValue)],
+    ["Custom upside / downside", upside(fairValue)],
+    ["Enterprise value", formatLargeDollars(dcfProjection?.enterpriseValue)],
+    ["Equity value", formatLargeDollars(dcfProjection?.equityValue)],
+    ["PV of cash flows", formatLargeDollars(dcfProjection && dcfProjection.enterpriseValue - dcfProjection.presentTerminalValue)],
+    ["PV of terminal value", formatLargeDollars(dcfProjection?.presentTerminalValue)],
+    ["Latest FCF", formatLargeDollars(data.inputs?.latestFreeCashFlow)],
+    ["Cash and equivalents", formatLargeDollars(data.inputs?.cashAndEquivalents)],
+    ["Debt", formatLargeDollars(data.inputs?.totalDebt)],
+    ["Shares outstanding", formatLargeNumber(data.inputs?.sharesOutstanding)]
+  ];
+  const history = Array.isArray(data.history) ? [...data.history].reverse() : [];
+  return {
+    title: advanced ? "Advanced DCF" : "DCF Calculator",
+    subtitle: `${data.symbol} · ${advanced ? `Model year ${dcfAdvancedEditedRow?.year || dcfAdvancedSelectedYear || "—"}` : `Discounted cash flow · ${data.currency || "USD"}`}`,
+    filename: `${data.symbol}-${advanced ? "advanced-" : ""}dcf`,
+    companies: [{ symbol: data.symbol, name: data.name, logo: data.logo }],
+    brandSrc: MRKTRALLY_LOGO_SRC,
+    blocks: advanced ? [
+      {
+        type: "stats", title: "Model valuation",
+        items: [
+          ["Current price", formatPrice(marketPrice)],
+          ...dcfAdvancedMetricCards.map(({ label, value, formatter }) => [label, formatter(value)]),
+          ["Custom fair value", formatPrice(advancedModel?.equityValuePerShare)],
+          ["Custom upside / downside", formatSignedPercent(advancedModel?.upsideDownside)],
+          ["Custom equity value", formatLargeDollars(advancedModel?.equityValue)]
+        ]
+      },
+      {
+        type: "chart", title: "Advanced model history", rows: dcfAdvancedChartRows, xKey: "period", format: formatLargeDollars,
+        series: [{ key: "freeCashFlow", label: "Unlevered FCF", type: "bar" }, { key: "enterpriseValue", label: "Enterprise value", type: "bar" }]
+      },
+      {
+        type: "table", title: "Advanced model periods", columns: ["Period", "Unlevered FCF", "Enterprise value", "Equity value", "Terminal value"],
+        rows: dcfAdvancedChartRows.map((row) => [row.period, ...["freeCashFlow", "enterpriseValue", "equityValue", "terminalValue"].map((key) => formatLargeDollars(row[key]))])
+      },
+      {
+        type: "table", title: "Selected-year assumptions and fields", columns: ["Field", "Model value"], firstWidth: 530,
+        rows: dcfAdvancedDetailKeys.map((key) => [humanizeDcfField(key), formatDcfAdvancedValue(key, dcfAdvancedEditedRow[key])])
+      }
+    ] : [
+      { type: "stats", title: "Valuation and model inputs", items: standardStats },
+      {
+        type: "stats", title: "Custom assumptions", items: [
+          ["FCF growth", formatPercent(dcfAssumptions.growthRate)], ["Discount rate", formatPercent(dcfAssumptions.discountRate)],
+          ["Terminal growth", formatPercent(dcfAssumptions.terminalGrowthRate)], ["Projection years", dcfAssumptions.years]
+        ]
+      },
+      {
+        type: "chart", title: "Free cash flow history", rows: history, xKey: "period", format: formatLargeDollars,
+        series: [{ key: "freeCashFlow", label: "Free cash flow", type: "bar" }]
+      },
+      {
+        type: "table", title: "Free cash flow history", columns: ["Reported period", "Free cash flow"],
+        rows: history.map((row) => [row.period, formatLargeDollars(row.freeCashFlow)])
+      },
+      {
+        type: "table", title: "Custom forecast", columns: ["Projection year", "Projected cash flow", "Present value"],
+        rows: (dcfProjection?.rows || []).map((row) => [row.year, formatLargeDollars(row.freeCashFlow), formatLargeDollars(row.presentValue)])
+      }
+    ],
+    footer: "Model output depends on the assumptions shown"
+  };
+};
+
 const handleStockSearchSubmit = async (event, destinationPage = "overview") => {
   event.preventDefault();
   const symbol = await resolveSearchInputToSymbol(searchInput);
@@ -14287,6 +14063,10 @@ return (
             DCF Advanced
           </button>
         </div>
+        {(dcfMode === "advanced" ? dcfAdvancedData?.symbol === dcfTicker && !dcfAdvancedError && !isDcfAdvancedLoading
+          : dcfData?.symbol === dcfTicker && !dcfError && !isDcfLoading) && (
+          <div className="research-actions research-image-toolbar"><ResearchImage apiUrl={API_URL} make={exportDcf} /></div>
+        )}
 
         {dcfMode === "advanced" ? (
           dcfAdvancedError ? (
@@ -14848,6 +14628,9 @@ return (
             </strong>
           </div>
 
+          {!financialStatementError && !isFinancialStatementLoading && visibleFinancialStatementData?.rows?.length > 0 && (
+            <div className="research-actions research-image-toolbar"><ResearchImage apiUrl={API_URL} make={exportFinancialStatement} /></div>
+          )}
           {financialStatementError ? (
             <div className="heatmap-loading">{financialStatementError}</div>
           ) : isFinancialStatementLoading && !financialStatementData ? (
@@ -15121,6 +14904,7 @@ return (
                     <strong>
                       {selectedFundamentalIndicatorDetails.length} metrics · {fundamentalChartTickers.length} companies
                     </strong>
+                    {combinedFundamentalChartRows.length > 0 && <ResearchImage apiUrl={API_URL} make={() => exportFundamentalChart()} />}
                   </div>
                 </div>
                 <div className="fundamental-chart-card-meta">
@@ -15165,6 +14949,7 @@ return (
                           <strong>
                             {historyRangeLabel(fundamentalChartRange)} · {fundamentalChartPeriod === "annual" ? "Annual" : "Quarterly"}
                           </strong>
+                          {series.rows.length > 0 && <ResearchImage apiUrl={API_URL} make={() => exportFundamentalChart(series)} />}
                           <button
                             type="button"
                             className="fundamental-chart-maximize"
@@ -15257,6 +15042,7 @@ return (
               </p>
             </div>
             <div className="fundamental-chart-modal-header-actions">
+              {maximizedFundamentalChart.rows.length > 0 && <ResearchImage apiUrl={API_URL} make={() => exportFundamentalChart(maximizedFundamentalChart)} />}
               <div className="fundamental-chart-modal-brand" aria-label="Powered by MrktRally">
                 <img src={MRKTRALLY_LOGO_SRC} alt="" />
                 <span>Powered by <strong>MrktRally</strong></span>
@@ -16577,6 +16363,11 @@ return (
   <div className="analyst-estimates-header">
     <span>Forward Model</span>
     <h2>Analyst Estimates</h2>
+    {loadedStockSymbol === ticker && !isInitialStockLoad &&
+      (estimateYearCards.some((row) => estimateMetricConfig.some(({ key }) => isNumber(row[key]))) ||
+        [nextQuarterEstimate.eps, nextQuarterEstimate.revenue].some(isNumber)) && (
+        <ResearchImage apiUrl={API_URL} make={exportAnalystEstimates} />
+      )}
   </div>
 
   <div className="estimate-card-grid">
@@ -16704,7 +16495,10 @@ return (
           <span className="similar-companies-kicker">Revenue Segments</span>
           <h2 className="section-title">Revenue Mix</h2>
         </div>
-        <span className="revenue-segments-context">Latest annual segment data</span>
+        <div className="research-actions">
+          <span className="revenue-segments-context">Latest annual segment data</span>
+          {loadedStockSymbol === ticker && <ResearchImage apiUrl={API_URL} make={exportRevenueMix} />}
+        </div>
       </div>
 
       <div className="revenue-segments-grid">
@@ -18510,19 +18304,14 @@ return (
         <div>
           <span className="home-feature-label">Weekly earnings board</span>
           <h3>Top earnings for the week of {earningsWeekLabel}</h3>
-          <p>A compact daily board of the most important reports from the calendar above.</p>
+          <p>Companies with a market cap of $1 billion or more.</p>
         </div>
-        <button
-          className="earnings-week-export-button"
-          type="button"
-          onClick={downloadWeeklyEarningsImage}
-        >
-          Save Weekly Image
-        </button>
+        <ResearchImage apiUrl={API_URL} make={exportEarningsWeek}
+          disabled={!earningsSnapshotDays.some((day) => day.events.length)} label="Save Weekly Image" />
       </div>
 
       <div className="earnings-week-snapshot-board">
-        {earningsSnapshotWeekdays.map((day) => (
+        {earningsSnapshotDays.map((day) => (
           <article className="earnings-snapshot-day" key={`snapshot-${day.date}`}>
             <div className="earnings-snapshot-day-head">
               <div>
@@ -18565,11 +18354,7 @@ return (
                         <small>{event.company || "Company"}</small>
                       </span>
                       <span className="earnings-snapshot-meta">
-                        {isNumber(event.marketCap)
-                          ? formatCalendarMoney(event.marketCap)
-                          : isNumber(event.revenueEstimate)
-                            ? formatCalendarMoney(event.revenueEstimate)
-                            : "Est. pending"}
+                        {formatCalendarMoney(event.marketCap)}
                       </span>
                     </button>
                   );

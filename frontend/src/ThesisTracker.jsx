@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import ResearchImage from "./ResearchImage";
 
 const FALLBACK_METRICS = {
   revenueGrowth: { label: "Year-over-year revenue growth", unit: "%" },
@@ -75,23 +76,61 @@ async function requestRules(apiUrl, token, path = "", options = {}, signal) {
   }
 }
 
-function RuleCard({ rule, metric, result, checked, busy, onEdit, onRemove }) {
+function describeRule(rule, metric, result, checked) {
   const { quarter } = result || {};
   const market = metric.group?.includes("latest quote");
   const reportedQuarter = metric.group?.includes("quarterly");
-  const value = result?.quarter?.metrics?.[rule.metric];
-  const passes = Number.isFinite(value) && (rule.direction === "atLeast" ? value >= rule.threshold : value <= rule.threshold);
-  const status = Number.isFinite(value) ? (passes ? "Meets target" : "Misses target") : checked ? "Data unavailable" : "Checking…";
+  const value = quarter?.metrics?.[rule.metric];
+  const hasValue = Number.isFinite(value);
+  const passes = hasValue && (rule.direction === "atLeast" ? value >= rule.threshold : value <= rule.threshold);
+  const status = hasValue ? (passes ? "Meets target" : "Misses target") : checked ? "Data unavailable" : "Checking…";
+  const target = `${rule.direction === "atLeast" ? "≥" : "≤"} ${valueLabel(rule.threshold, metric.unit)}`;
+  const period = market && quarter?.quoteTimestamp > 0
+    ? dayLabel.format(new Date(quarter.quoteTimestamp * 1000))
+    : reportedQuarter && quarter?.date ? dateLabel(quarter.date) : metric.group || "—";
+  return { quarter, market, reportedQuarter, hasValue, passes, status, target, period,
+    formatted: hasValue ? valueLabel(value, metric.unit) : "Unavailable" };
+}
+
+function thesisImage(entries) {
+  const symbols = [...new Set(entries.map(({ rule }) => rule.symbol))];
+  return {
+    title: "Thesis Tracker",
+    subtitle: `${entries.length} ${entries.length === 1 ? "rule" : "rules"} · Financial targets and latest values`,
+    filename: `thesis-tracker-${symbols.join("-")}`, companies: symbols.map((symbol) => ({ symbol })),
+    blocks: [
+      {
+        type: "table", title: "Saved rules", firstWidth: 130,
+        columns: ["Ticker", "Metric", "Target", "Latest value", "Status", "Period"],
+        rows: entries.map(({ rule, metric, result, checked }) => {
+          const record = describeRule(rule, metric, result, checked);
+          return [
+            { symbol: rule.symbol }, metric.label, record.target, record.formatted,
+            { text: record.status, color: record.hasValue ? record.passes ? "#65e4cb" : "#ff91a8" : undefined },
+            record.period
+          ];
+        })
+      },
+      ...entries.filter(({ rule }) => rule.note?.trim()).map(({ rule, metric }) => ({
+        type: "note", title: `${rule.symbol} · ${metric.label}`, text: rule.note
+      }))
+    ],
+    footer: "Quarterly, trailing twelve-month, and quote values as specified by each rule"
+  };
+}
+
+function RuleCard({ apiUrl, rule, metric, result, checked, busy, onEdit, onRemove }) {
+  const { quarter, market, reportedQuarter, hasValue, passes, status, target, formatted } = describeRule(rule, metric, result, checked);
   return <article className="research-card">
     <div className="research-card-heading">
       <h4>{rule.symbol}</h4>
-      <b className={Number.isFinite(value) ? (passes ? "gain" : "loss") : "research-muted"}>{status}</b>
+      <b className={hasValue ? (passes ? "gain" : "loss") : "research-muted"}>{status}</b>
     </div>
-    <h5>{metric.label} {rule.direction === "atLeast" ? "≥" : "≤"} {valueLabel(rule.threshold, metric.unit)}</h5>
+    <h5>{metric.label} {target}</h5>
     {rule.note && <p className="thesis-note">{rule.note}</p>}
     {quarter && <dl className="research-details">
       <div><dt>{market ? "Latest quote value" : reportedQuarter ? "Reported value" : "Latest value"}</dt>
-        <dd>{Number.isFinite(value) ? valueLabel(value, metric.unit) : "Unavailable"}</dd></div>
+        <dd>{formatted}</dd></div>
       {reportedQuarter && quarter.date && <>
         <div><dt>Quarter ended</dt><dd>{dateLabel(quarter.date)}</dd></div>
         <div><dt>Filed</dt><dd>{dateLabel(quarter.filed)}</dd></div>
@@ -100,6 +139,8 @@ function RuleCard({ rule, metric, result, checked, busy, onEdit, onRemove }) {
         <div><dt>Quote date</dt><dd>{dayLabel.format(new Date(quarter.quoteTimestamp * 1000))}</dd></div>}
     </dl>}
     <div className="research-actions">
+      <ResearchImage apiUrl={apiUrl} label="Save Rule PNG" disabled={!checked}
+        make={() => thesisImage([{ rule, metric, result, checked }])} />
       <button className="research-button" type="button" disabled={busy} aria-label={`Edit ${rule.symbol} rule`} onClick={onEdit}>Edit</button>
       <button className="research-button" type="button" disabled={busy} aria-label={`Remove ${rule.symbol} rule`} onClick={onRemove}>Remove</button>
     </div>
@@ -236,6 +277,11 @@ function SavedRules({ apiUrl, token, onSignIn }) {
   </div>;
   if (!rules) return <p role="status">Loading your thesis rules…</p>;
 
+  const entries = rules.map((rule) => {
+    const result = checks[rule.symbol];
+    const checked = result?.version === checkVersion && result.ids.includes(rule.metric);
+    return { rule, metric: getMetric(rule.metric), result: checked ? result : null, checked };
+  });
   return <>
     <section className="performance-panel" aria-labelledby="thesis-rule-form">
       <h3 id="thesis-rule-form">{form._id ? "Edit rule" : "Add a rule"}</h3>
@@ -266,7 +312,11 @@ function SavedRules({ apiUrl, token, onSignIn }) {
     </section>
     <div className="research-result-header">
       <h3>Saved rules</h3>
-      {rules.length > 0 && <button className="research-button" type="button" onClick={() => setCheckVersion((version) => version + 1)}>Refresh metrics</button>}
+      {rules.length > 0 && <div className="research-actions">
+        <ResearchImage apiUrl={apiUrl} label="Save Rules Image" disabled={entries.some(({ checked }) => !checked)}
+          make={() => thesisImage(entries)} />
+        <button className="research-button" type="button" onClick={() => setCheckVersion((version) => version + 1)}>Refresh metrics</button>
+      </div>}
     </div>
     {removeId && <div className="performance-panel research-result-header">
       <p>Remove this {rules.find(({ _id }) => _id === removeId)?.symbol} rule?</p>
@@ -276,15 +326,13 @@ function SavedRules({ apiUrl, token, onSignIn }) {
       </div>
     </div>}
     {!rules.length && <p className="research-muted">Saved rules will show how the latest available values compare with your targets.</p>}
-    <div className="thesis-grid">{rules.map((rule) => {
-      const result = checks[rule.symbol];
-      const checked = result?.version === checkVersion && result.ids.includes(rule.metric);
-      return <RuleCard key={rule._id} rule={rule} metric={getMetric(rule.metric)} result={checked ? result : null} checked={checked}
+    <div className="thesis-grid">{entries.map(({ rule, metric, result, checked }) => (
+      <RuleCard key={rule._id} apiUrl={apiUrl} rule={rule} metric={metric} result={result} checked={checked}
         busy={busy} onEdit={() => {
           setForm({ ...rule, threshold: String(rule.threshold) });
           document.getElementById("thesis-rule-form")?.scrollIntoView({ block: "center" });
-        }} onRemove={() => setRemoveId(rule._id)} />;
-    })}</div>
+        }} onRemove={() => setRemoveId(rule._id)} />
+    ))}</div>
   </>;
 }
 
