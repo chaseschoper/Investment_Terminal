@@ -23711,6 +23711,39 @@ app.get("/api/fundamental-metrics/:ticker", async (req, res) => {
   }
 });
 
+async function fetchDcfValuation(symbol) {
+  const [dcfData, quoteData] = await Promise.all([
+    getFmpFastData(`dcf-value:${symbol}`, "https://financialmodelingprep.com/stable/discounted-cash-flow", {
+      params: { symbol }, timeout: 4500, ttlMs: 5 * 60 * 1000
+    }),
+    getFmpFastData(`dcf-quote:${symbol}`, "https://financialmodelingprep.com/stable/quote", {
+      params: { symbol }, timeout: 4500, ttlMs: 30 * 1000, emptyTtlMs: 30 * 1000
+    })
+  ]);
+  const latest = Array.isArray(dcfData)
+    ? dcfData.filter(Boolean).sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")))[0] || {}
+    : dcfData || {};
+  const quote = Array.isArray(quoteData) ? quoteData[0] || {} : quoteData || {};
+  const timestamp = firstFiniteNumber(quote.timestamp);
+  return {
+    fmpDcf: {
+      fairValue: firstFiniteNumber(latest.dcf, latest.DCF, latest.value, latest.fairValue, latest.discountedCashFlow),
+      stockPrice: firstFiniteNumber(latest["Stock Price"], latest.stockPrice, latest.price),
+      date: firstText(latest.date)
+    },
+    quote: {
+      price: firstFiniteNumber(quote.price),
+      change: firstFiniteNumber(quote.change),
+      changePercentage: firstFiniteNumber(quote.changePercentage),
+      marketCap: firstFiniteNumber(quote.marketCap),
+      timestamp
+    },
+    name: firstText(quote.name),
+    sharesOutstanding: firstFiniteNumber(quote.sharesOutstanding),
+    currency: firstText(quote.currency)
+  };
+}
+
 app.get("/api/dcf/:ticker", async (req, res) => {
   const symbol = String(req.params.ticker || "").trim().toUpperCase();
   try {
@@ -23724,13 +23757,14 @@ app.get("/api/dcf/:ticker", async (req, res) => {
       return res.status(503).json({ error: "DCF data is not available while FMP is cooling down." });
     }
 
-    const [dcfData, quoteData, profileData, cashFlowData, balanceData, incomeData] = await Promise.all([
-      getFmpData(symbol, "DCF", [
-        "/stable/discounted-cash-flow?symbol={ticker}"
-      ]),
-      getFmpData(symbol, "DCF quote", [
-        "/stable/quote?symbol={ticker}"
-      ]),
+    const valuationPromise = fetchDcfValuation(symbol);
+    if (req.query.view === "preview") {
+      const { fmpDcf, quote } = await valuationPromise;
+      return res.json({ symbol, fmpDcf, quote });
+    }
+
+    const [valuation, profileData, cashFlowData, balanceData, incomeData] = await Promise.all([
+      valuationPromise,
       getFmpData(symbol, "DCF profile", [
         "/stable/profile?symbol={ticker}"
       ]),
@@ -23745,15 +23779,13 @@ app.get("/api/dcf/:ticker", async (req, res) => {
       ])
     ]);
 
-    const dcfRows = Array.isArray(dcfData) ? dcfData.filter(Boolean) : dcfData ? [dcfData] : [];
-    const quote = Array.isArray(quoteData) ? quoteData[0] || {} : quoteData || {};
+    const { fmpDcf, quote } = valuation;
     const profile = Array.isArray(profileData) ? profileData[0] || {} : profileData || {};
     const cashFlowRows = (Array.isArray(cashFlowData) ? cashFlowData : cashFlowData ? [cashFlowData] : [])
       .filter(Boolean)
       .sort((a, b) => financialRowSortValue(b) - financialRowSortValue(a));
     const balance = Array.isArray(balanceData) ? balanceData[0] || {} : balanceData || {};
     const income = Array.isArray(incomeData) ? incomeData[0] || {} : incomeData || {};
-    const latestDcf = dcfRows[0] || {};
     const latestCashFlow = cashFlowRows[0] || {};
     const latestFreeCashFlow = firstFiniteNumber(
       latestCashFlow.freeCashFlow,
@@ -23768,37 +23800,18 @@ app.get("/api/dcf/:ticker", async (req, res) => {
     const sharesOutstanding = firstFiniteNumber(
       income.weightedAverageShsOut,
       income.weightedAverageShsOutDil,
-      quote.sharesOutstanding,
+      valuation.sharesOutstanding,
       profile.sharesOutstanding,
       profile.mktCap && quote.price ? profile.mktCap / quote.price : null,
       quote.marketCap && quote.price ? quote.marketCap / quote.price : null
     );
-    const fmpFairValue = firstFiniteNumber(
-      latestDcf.dcf,
-      latestDcf.DCF,
-      latestDcf.value,
-      latestDcf.fairValue,
-      latestDcf.discountedCashFlow
-    );
-    const price = firstFiniteNumber(
-      latestDcf["Stock Price"],
-      latestDcf.stockPrice,
-      latestDcf.price,
-      quote.price,
-      profile.price
-    );
-
     res.json({
       symbol,
-      name: firstText(profile.companyName, quote.name, symbol),
+      name: firstText(profile.companyName, valuation.name, symbol),
       logo: firstText(profile.image, profile.logo),
-      currency: firstText(profile.currency, quote.currency, latestCashFlow.reportedCurrency, "USD"),
+      currency: firstText(profile.currency, valuation.currency, latestCashFlow.reportedCurrency, "USD"),
       updatedAt: new Date().toISOString(),
-      fmpDcf: {
-        fairValue: fmpFairValue,
-        stockPrice: price,
-        date: firstText(latestDcf.date)
-      },
+      fmpDcf,
       inputs: {
         latestFreeCashFlow,
         cashAndEquivalents,
@@ -23806,9 +23819,7 @@ app.get("/api/dcf/:ticker", async (req, res) => {
         sharesOutstanding
       },
       quote: {
-        price,
-        change: firstFiniteNumber(quote.change),
-        changePercentage: firstFiniteNumber(quote.changePercentage),
+        ...quote,
         marketCap: firstFiniteNumber(quote.marketCap, profile.marketCap, profile.mktCap)
       },
       history: cashFlowRows.map((row) => ({

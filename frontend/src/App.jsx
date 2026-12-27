@@ -30,6 +30,8 @@ import InstitutionalHoldings from "./InstitutionalHoldings";
 import StockExtendedQuote from "./StockExtendedQuote";
 import { Technicals, TechnicalPresets } from "./Technicals";
 import { ResearchLab } from "./ResearchLabs";
+import { HomeDcfPreview, HomeRevenuePreview } from "./HomeMarketPreviews";
+import HomeTourPreview from "./HomeTourPreview";
 const formatMoney = (value) => {
 
   if (value === null || value === undefined) return "N/A";
@@ -1377,6 +1379,78 @@ const HOME_TOUR_SECTIONS = [
     text: "Read general market headlines and stock-specific news from the stock overview page.",
     bullets: ["General news page", "Stock news under documents", "Clickable headlines for deeper reading"],
     snapshot: "news"
+  },
+  {
+    id: "technicals",
+    label: "Stock Technicals",
+    eyebrow: "Technical analysis",
+    title: "Study price, momentum, and volume.",
+    text: "Zoom into a trading session or step back across years. Compare symbols and mark the price levels you’re watching.",
+    bullets: ["Candlesticks and multiple time intervals", "Indicators and drawing tools"],
+    snapshot: "technicals"
+  },
+  {
+    id: "performance-lab",
+    label: "Performance Lab",
+    eyebrow: "Historical performance",
+    title: "See what $10,000 would have become.",
+    text: "Compare historical returns and drawdowns with a benchmark, then see how EPS and valuation contributed to price returns.",
+    bullets: ["Stocks, ETFs, and benchmark comparisons", "Downloadable charts and return breakdowns"],
+    snapshot: "performance"
+  },
+  {
+    id: "thesis-tracker",
+    label: "Thesis Tracker",
+    eyebrow: "Investment checklist",
+    title: "Check whether your thesis still holds.",
+    text: "Set rules around the numbers behind an investment and see which conditions the latest financial data meets.",
+    bullets: ["Custom metric thresholds", "Saved theses and shareable summaries"],
+    snapshot: "thesis"
+  },
+  {
+    id: "dividend-lab",
+    label: "Dividend Lab",
+    eyebrow: "Income research",
+    title: "See how much your shares could pay.",
+    text: "Review payout history and coverage, then enter your share count to estimate annual income.",
+    bullets: ["Dividend history and payout changes", "Coverage from earnings and free cash flow"],
+    snapshot: "dividends"
+  },
+  {
+    id: "earnings-lab",
+    label: "Earnings Lab",
+    eyebrow: "Quarterly results",
+    title: "Put the earnings surprise in context.",
+    text: "Compare consensus with reported results and see how the stock moved around the release.",
+    bullets: ["Next-quarter EPS and revenue estimates", "Report history and price reactions"],
+    snapshot: "earnings"
+  },
+  {
+    id: "congressional-trades",
+    label: "Congressional Trades",
+    eyebrow: "Public disclosures",
+    title: "Find reported House and Senate trades.",
+    text: "Search by ticker or member, compare disclosed transactions, and open the original filing.",
+    bullets: ["Chamber and transaction filters", "Links to public disclosures"],
+    snapshot: "congress"
+  },
+  {
+    id: "institutional-holdings",
+    label: "Institutional Holdings",
+    eyebrow: "SEC 13F filings",
+    title: "Follow changes in disclosed holdings.",
+    text: "Find managers or institutions, review their reported holdings, and compare additions and reductions between quarters.",
+    bullets: ["Manager and institution search", "Quarter-over-quarter position changes"],
+    snapshot: "institutions"
+  },
+  {
+    id: "profile",
+    label: "Profile",
+    eyebrow: "Your account",
+    title: "Manage your MrktRally account.",
+    text: "Review account details, find mobile setup instructions, and access site policies.",
+    bullets: [],
+    snapshot: "profile"
   }
 ];
 
@@ -1830,45 +1904,24 @@ const renderHomeTourSnapshot = (snapshot) => {
     overview: { title: "NVDA", layout: "terminal", chips: ["1D", "Financials", "News"] },
     statements: { title: "Cash Flow Statement", layout: "statement", chips: ["Annual", "Quarterly", "Max"] },
     charts: { title: "Revenue vs. EPS", layout: "multi-chart", chips: ["NVDA", "GOOG", "AMD"] },
-    projections: { title: "Bull / Base / Bear", layout: "scenario", chips: ["Bull", "Base", "Bear"] },
     compare: { title: "Company Comparison", layout: "comparison", chips: ["Valuation", "Margins", "Cash"] },
     screener: { title: "Market Ideas", layout: "screener", chips: ["Sector", "Beta", "Volume"] },
-    market: { title: "Market Movers", layout: "screener", chips: ["Indexes", "Gainers", "Traded"] },
-    funds: { title: "ETF Exposure", layout: "funds", chips: ["Holdings", "Fees", "Yield"] },
-    watchlists: { title: "Watchlist", layout: "watchlist", chips: ["AMD", "NKE", "CRM"] },
     portfolio: { title: "Portfolio Allocation", layout: "portfolio", chips: ["Value", "Country", "Industry"] },
     calendar: { title: "Market Calendar", layout: "calendar", chips: ["Earnings", "Dividends", "IPOs"] },
     rates: { title: "Treasury Curve", layout: "rates", chips: ["1M", "10Y", "30Y"] },
     crypto: { title: "Crypto Center", layout: "crypto", chips: ["BTC", "ETH", "SOL"] },
-    forex: { title: "FOREX Overview", layout: "forex", chips: ["EUR/USD", "GBP/USD", "USD/JPY"] },
     news: { title: "Market News", layout: "news", chips: ["General", "Stocks", "Headlines"] }
   };
-  const meta = snapshotMeta[snapshot] || snapshotMeta.overview;
-  const bars = snapshot === "crypto"
-    ? [38, 62, 46, 74, 52, 88, 70]
-    : snapshot === "forex"
-      ? [58, 42, 64, 48, 72, 54, 66]
-      : [32, 54, 42, 70, 58, 84, 67];
-  const heatmapTiles = [3, -2, 1, 2, -3, 1, 4, -1, 2, -2, 1, 3, -1, 2, -3, 1, 2, -1, 3, 1, -2, 2, 1, -3];
+  const meta = snapshotMeta[snapshot];
 
   return (
     <div className={`home-tour-snapshot snapshot-key-${snapshot} snapshot-layout-${meta.layout}`} aria-hidden="true">
       <div className="snapshot-header">
         <strong>{meta.title}</strong>
-        <span />
+        <small>Preview</small>
       </div>
 
-      {meta.layout === "heatmap" ? (
-        <div className="snapshot-heatmap">
-          {heatmapTiles.map((value, index) => (
-            <span
-              key={`${snapshot}-tile-${index}`}
-              className={value >= 0 ? "positive" : "negative"}
-              style={{ "--tile-span": Math.max(1, Math.min(4, Math.abs(value))) }}
-            />
-          ))}
-        </div>
-      ) : meta.layout === "statement" ? (
+      {meta.layout === "statement" ? (
         <div className="snapshot-statement">
           {["Revenue", "Gross Profit", "Net Income", "Free Cash Flow", "Cash"].map((row, index) => (
             <div key={row}>
@@ -1893,7 +1946,7 @@ const renderHomeTourSnapshot = (snapshot) => {
             <span>Economic</span>
           </div>
         </div>
-      ) : meta.layout === "portfolio" || meta.layout === "funds" ? (
+      ) : meta.layout === "portfolio" ? (
         <div className="snapshot-allocation">
           <div className="snapshot-pie" />
           <div className="snapshot-holdings">
@@ -1952,15 +2005,6 @@ const renderHomeTourSnapshot = (snapshot) => {
             {[0, 1, 2, 3].map((row) => <span key={`${snapshot}-result-${row}`} />)}
           </div>
         </div>
-      ) : meta.layout === "watchlist" ? (
-        <div className="snapshot-watchlist">
-          {["AMD", "CAKE", "CRM", "NKE"].map((symbol, index) => (
-            <span key={symbol} className={index % 2 ? "positive" : "negative"}>
-              <strong>{symbol}</strong>
-              <em>{index % 2 ? "+1.4%" : "-0.8%"}</em>
-            </span>
-          ))}
-        </div>
       ) : meta.layout === "rates" ? (
         <div className="snapshot-rates-curve">
           {["1M", "2Y", "5Y", "10Y", "30Y"].map((label, index) => (
@@ -1969,12 +2013,12 @@ const renderHomeTourSnapshot = (snapshot) => {
             </span>
           ))}
         </div>
-      ) : meta.layout === "crypto" || meta.layout === "forex" ? (
+      ) : meta.layout === "crypto" ? (
         <div className={`snapshot-asset-board ${meta.layout}`}>
-          <div className="snapshot-asset-orb">{meta.layout === "crypto" ? "₿" : "$"}</div>
+          <div className="snapshot-asset-orb">₿</div>
           <div className="snapshot-asset-chart">
             <svg viewBox="0 0 360 120" preserveAspectRatio="none">
-              <path d={meta.layout === "crypto" ? "M8 90 C48 32 82 108 126 48 S192 96 246 34 S306 62 352 24" : "M8 70 C52 62 76 46 118 58 S184 78 226 54 S296 44 352 50"} />
+              <path d="M8 90 C48 32 82 108 126 48 S192 96 246 34 S306 62 352 24" />
             </svg>
           </div>
           <div className="snapshot-asset-stats">
@@ -1992,33 +2036,7 @@ const renderHomeTourSnapshot = (snapshot) => {
             </span>
           ))}
         </div>
-      ) : (
-        <div className="snapshot-grid">
-          <div className="snapshot-panel snapshot-chart-panel">
-            <div className="snapshot-chart-bars">
-              {bars.map((height, index) => (
-                <span key={`${snapshot}-bar-${index}`} style={{ "--bar-height": `${height}%` }} />
-              ))}
-            </div>
-            <svg className="snapshot-line" viewBox="0 0 360 130" preserveAspectRatio="none">
-              <path d="M8 106 C58 72 84 94 126 58 S194 66 224 38 S292 42 352 18" />
-              <circle cx="126" cy="58" r="6" />
-              <circle cx="224" cy="38" r="6" />
-              <circle cx="352" cy="18" r="6" />
-            </svg>
-          </div>
-          <div className="snapshot-panel snapshot-metric-stack">
-            <span />
-            <span />
-            <span />
-          </div>
-          <div className="snapshot-panel snapshot-table">
-            {[0, 1, 2, 3].map((row) => (
-              <span key={`${snapshot}-row-${row}`} />
-            ))}
-          </div>
-        </div>
-      )}
+      ) : null}
 
       {meta.layout !== "calendar" && (
         <div className="snapshot-chip-row">
@@ -12833,61 +12851,22 @@ return (
     <>
       <section className="welcome-hero" id="home" aria-labelledby="welcome-title">
         <div className="hero-preview-layer" aria-label="Featured MrktRally tools">
-          <button
-            className="hero-preview-card hero-preview-revenue"
-            type="button"
-            onClick={() => {
-              openFundamentalChartsForTicker("MSFT");
-              window.scrollTo({ top: 0, behavior: "smooth" });
-            }}
-          >
-            <span className="hero-preview-heading">
-              <span className="hero-preview-company">
-                <span className="hero-company-logo"><span>MS</span><img src={getDefaultCompanyLogoUrl("MSFT")} alt="" onLoad={(event) => event.currentTarget.parentElement?.classList.add("is-loaded")} /></span>
-                <span><small>Revenue chart</small><strong>MSFT · Microsoft</strong></span>
-              </span>
-              <span className="hero-preview-arrow" aria-hidden="true"><span className="external-arrow" /></span>
-            </span>
-            <span className="hero-revenue-preview" aria-hidden="true">
-              <span className="hero-revenue-summary"><b>$331.8B</b><em>FY 2026</em></span>
-              <svg viewBox="0 0 200 72" preserveAspectRatio="none">
-                <path className="hero-revenue-area" d="M4 62 L52 54 L100 42 L148 27 L196 8 L196 68 L4 68 Z" />
-                <path className="hero-revenue-line" d="M4 62 L52 54 L100 42 L148 27 L196 8" />
-                <circle cx="4" cy="61" r="2.5" />
-                <circle cx="52" cy="54" r="2.5" />
-                <circle cx="100" cy="42" r="2.5" />
-                <circle cx="148" cy="27" r="2.5" />
-                <circle cx="196" cy="8" r="3" />
-              </svg>
-              <span className="hero-revenue-years"><b>2022</b><b>2023</b><b>2024</b><b>2025</b><b>2026</b></span>
-            </span>
-          </button>
+          <HomeRevenuePreview apiUrl={API_URL} logo={getDefaultCompanyLogoUrl("MSFT")} onOpen={(period) => {
+            setFundamentalChartTickers(["MSFT"]);
+            setFundamentalChartInput("");
+            setSelectedFundamentalIndicators(["income_revenue"]);
+            setFundamentalChartPeriod(period);
+            setFundamentalChartType("bar");
+            setIsFundamentalPriceOverlayEnabled(false);
+            openPage("fundamental-charts");
+          }} />
 
-          <button
-            className="hero-preview-card hero-preview-dcf"
-            type="button"
-            onClick={() => {
-              setDcfTicker("NVDA");
-              setDcfSearchInput("NVDA");
-              openPage("dcf-calculator");
-            }}
-          >
-            <span className="hero-preview-heading">
-              <span className="hero-preview-company">
-                <span className="hero-company-logo"><span>NV</span><img src={getDefaultCompanyLogoUrl("NVDA")} alt="" onLoad={(event) => event.currentTarget.parentElement?.classList.add("is-loaded")} /></span>
-                <span><small>DCF calculator</small><strong>NVDA · NVIDIA</strong></span>
-              </span>
-              <span className="hero-preview-arrow" aria-hidden="true"><span className="external-arrow" /></span>
-            </span>
-            <span className="hero-dcf-preview" aria-hidden="true">
-              <span className="hero-dcf-metrics">
-                <span><small>Fair value</small><b>$227.41</b></span>
-                <span><small>Stock price</small><b>$222.27</b></span>
-              </span>
-              <span className="hero-dcf-track"><i style={{ "--dcf-position": "51%" }} /></span>
-              <span className="hero-dcf-scale"><b>+2.3% upside</b><b>Per share</b></span>
-            </span>
-          </button>
+          <HomeDcfPreview apiUrl={API_URL} logo={getDefaultCompanyLogoUrl("NVDA")} onOpen={() => {
+            setDcfTicker("NVDA");
+            setDcfSearchInput("NVDA");
+            setDcfMode("standard");
+            openPage("dcf-calculator");
+          }} />
 
           <button
             className="hero-preview-card hero-preview-calendar"
@@ -12991,37 +12970,34 @@ return (
 
       <section className="home-product-tour" aria-labelledby="home-tour-title">
         <div className="home-tour-heading">
-          <h2 id="home-tour-title">Every page has a job. Together, they make the research flow.</h2>
-          <p>
-            Scroll through the full MrktRally stack, from market overview to company research, statements, charts,
-            portfolio tools, calendars, crypto, forex, and news.
-          </p>
+          <h2 id="home-tour-title">Explore every MrktRally tool.</h2>
         </div>
 
         <div className="home-tour-stack">
-          {HOME_TOUR_SECTIONS.map((section, index) => (
+          {HOME_TOUR_SECTIONS.map((section) => (
             <article className="home-tour-card" key={section.label}>
               <button
                 className="home-tour-copy"
                 type="button"
+                aria-label={`Open ${section.label}`}
                 onClick={() => openPage(section.id)}
               >
-                <span className="home-tour-number">{String(index + 1).padStart(2, "0")}</span>
-                <span className="home-tour-icon" aria-hidden="true">
+                {section.icon && <span className="home-tour-icon" aria-hidden="true">
                   {renderHomeFeatureIcon(section.icon)}
-                </span>
+                </span>}
                 <span className="home-tour-text">
                   <span className="home-feature-label">{section.eyebrow}</span>
                   <strong>{section.title}</strong>
                   <span>{section.text}</span>
                 </span>
-                <span className="home-tour-bullets">
+                {section.bullets.length > 0 && <span className="home-tour-bullets">
                   {section.bullets.map((bullet) => (
                     <span key={bullet}>{bullet}</span>
                   ))}
-                </span>
+                </span>}
+                <span className="home-tour-link">{section.label} <span className="external-arrow" aria-hidden="true" /></span>
               </button>
-              {renderHomeTourSnapshot(section.snapshot)}
+              <HomeTourPreview snapshot={section.snapshot} renderFallback={renderHomeTourSnapshot} />
             </article>
           ))}
         </div>
