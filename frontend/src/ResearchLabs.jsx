@@ -101,7 +101,6 @@ export function ResearchLab({ apiUrl, kind }) {
           fetchData(`/api/performance-history?symbols=${symbol}&mode=price`).catch(() => null)
         ]).then(([report, prices]) => ({
           ...report,
-          rows: (report.rows || []).filter((row) => Number.isFinite(row.epsActual) || Number.isFinite(row.revenueActual)),
           history: prices?.histories?.[request.symbol] || []
         }));
 
@@ -287,9 +286,14 @@ function DividendResults({ apiUrl, data }) {
 
 function EarningsResults({ apiUrl, data, symbol }) {
   const [metric, setMetric] = useState("eps");
-  const rows = data.rows;
+  const hasActual = (row) => Number.isFinite(row.epsActual) || Number.isFinite(row.revenueActual);
+  const reportsFromApi = data.rows || [];
+  const rows = reportsFromApi.filter(hasActual);
+  const today = new Date().toISOString().slice(0, 10);
+  const upcoming = reportsFromApi.find((row) => row.date >= today && !hasActual(row));
+  const hasEstimate = Number.isFinite(upcoming?.epsEstimated) || Number.isFinite(upcoming?.revenueEstimated);
+  const expectedDate = upcoming ? dateLabel(upcoming.date) : null;
   const formatter = metric === "eps" ? money : compact;
-  if (!rows.length) return <p className="performance-notice" role="status">No completed earnings reports were found for {symbol}.</p>;
   const latest = rows[0];
   const chart = rows.slice(0, 8).reverse().map((row) => ({
     label: row.date.slice(0, 7),
@@ -298,10 +302,18 @@ function EarningsResults({ apiUrl, data, symbol }) {
   }));
   const reports = rows.map((row) => ({ row, reaction: earningsReaction(row, data.history) }));
   const exportEarnings = () => ({
-    title: "Earnings Lab", subtitle: `${symbol} · Latest report ${dateLabel(latest.date)}`,
+    title: "Earnings Lab", subtitle: latest ? `${symbol} · Latest report ${dateLabel(latest.date)}` : symbol,
     filename: `${symbol}-earnings-lab`, companies: [{ symbol }],
     blocks: [
-      {
+      ...(upcoming ? [{
+        type: "stats", title: "Next-quarter consensus",
+        items: [
+          ["Expected report date", expectedDate],
+          ["Estimated EPS", displayNumber(upcoming.epsEstimated)],
+          ["Estimated revenue", displayNumber(upcoming.revenueEstimated, compact)]
+        ]
+      }] : []),
+      ...(latest ? [{
         type: "stats", title: "Latest earnings report",
         items: [
           ["EPS surprise", percent(latest.epsSurprisePercent)], ["EPS actual", displayNumber(latest.epsActual)],
@@ -322,20 +334,31 @@ function EarningsResults({ apiUrl, data, symbol }) {
           displayNumber(row.revenueActual, compact), displayNumber(row.revenueEstimated, compact), percent(row.revenueSurprisePercent),
           percent(reaction?.value)
         ])
-      }
+      }] : [])
     ],
-    footer: "Price moves use closes around the earnings release"
+    footer: latest ? "Price moves use closes around the earnings release" : "Consensus estimates from Financial Modeling Prep"
   });
 
   return (
     <>
-      <div className="research-actions research-image-toolbar"><ResearchImage apiUrl={apiUrl} make={exportEarnings} /></div>
+      {(latest || hasEstimate) && <div className="research-actions research-image-toolbar"><ResearchImage apiUrl={apiUrl} make={exportEarnings} /></div>}
       <div className="performance-summary research-lab-summary">
-        <article><div className="performance-symbol">{symbol} latest report</div><strong>{dateLabel(latest.date)}</strong></article>
-        <article><div className="performance-symbol">EPS surprise</div><strong>{percent(latest.epsSurprisePercent)}</strong><small>{displayNumber(latest.epsActual)} actual · {displayNumber(latest.epsEstimated)} estimated</small></article>
-        <article><div className="performance-symbol">Revenue surprise</div><strong>{percent(latest.revenueSurprisePercent)}</strong><small>{displayNumber(latest.revenueActual, compact)} actual · {displayNumber(latest.revenueEstimated, compact)} estimated</small></article>
+        <article>
+          <div className="performance-symbol">{symbol} next-quarter consensus</div>
+          {hasEstimate ? <>
+            <strong>{displayNumber(upcoming.epsEstimated)} <small>EPS</small></strong>
+            <dl><div><dt>Estimated revenue</dt><dd>{displayNumber(upcoming.revenueEstimated, compact)}</dd></div></dl>
+          </> : <p>Consensus estimates unavailable</p>}
+          {expectedDate && <small>Expected report {expectedDate}</small>}
+        </article>
+        {latest && <>
+          <article><div className="performance-symbol">{symbol} latest report</div><strong>{dateLabel(latest.date)}</strong></article>
+          <article><div className="performance-symbol">EPS surprise</div><strong>{percent(latest.epsSurprisePercent)}</strong><small>{displayNumber(latest.epsActual)} actual · {displayNumber(latest.epsEstimated)} estimated</small></article>
+          <article><div className="performance-symbol">Revenue surprise</div><strong>{percent(latest.revenueSurprisePercent)}</strong><small>{displayNumber(latest.revenueActual, compact)} actual · {displayNumber(latest.revenueEstimated, compact)} estimated</small></article>
+        </>}
       </div>
-      <section className="performance-panel">
+      {!latest && <p className="performance-notice" role="status">No completed earnings reports were found for {symbol}.</p>}
+      {latest && <section className="performance-panel">
         <div className="performance-toolbar">
           <h3>{metric === "eps" ? "EPS" : "Revenue"} actual vs. estimate</h3>
           <div role="group" aria-label="Earnings chart metric">
@@ -347,8 +370,8 @@ function EarningsResults({ apiUrl, data, symbol }) {
           ? <LabChart label="Actual versus estimated earnings data" data={chart} formatter={(value) => formatter.format(value)}
               bars={[{ key: "estimate", color: "#67aaff", name: "Estimate" }, { key: "actual", color: "#36dfbd", name: "Actual" }]} />
           : <p>No {metric === "eps" ? "EPS" : "revenue"} values are available for these reports.</p>}
-      </section>
-      <section className="performance-panel">
+      </section>}
+      {latest && <section className="performance-panel">
         <div className="performance-toolbar">
           <h3>Earnings reports and price moves</h3>
           <a href={`https://www.sec.gov/edgar/search/#/q=${encodeURIComponent(symbol)}&filter_forms=8-K`}
@@ -373,7 +396,7 @@ function EarningsResults({ apiUrl, data, symbol }) {
             })}</tbody>
           </table>
         </div>
-      </section>
+      </section>}
     </>
   );
 }
