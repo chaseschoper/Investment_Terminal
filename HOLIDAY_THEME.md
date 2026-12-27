@@ -2,21 +2,15 @@
 
 The Christmas presentation is reversible and does not overwrite the standard MrktRally artwork.
 
-## Switch back to the standard site
+## Switch the theme
 
-The holiday theme is enabled by default unless this Vite environment variable is set:
+Both frontends use the standard logo and styling by default. To enable the holiday theme, set this build variable and redeploy:
 
 ```bash
-VITE_HOLIDAY_THEME=false
+VITE_HOLIDAY_THEME=true
 ```
 
-Set that variable on both frontend deployments and rebuild/redeploy. This restores the normal logo, removes the lights and snowfall, and removes all seasonal accents without deleting code or assets.
-
-For a permanent code-level switch, change this line near the top of both `frontend/src/App.jsx` and `The frontend/src/App.jsx`:
-
-```js
-const HOLIDAY_THEME_ENABLED = false;
-```
+To restore the standard site, remove the variable or set it to `false`, then redeploy.
 
 ## Seasonal assets
 

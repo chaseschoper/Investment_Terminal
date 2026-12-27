@@ -43,9 +43,8 @@ const formatMoney = (value) => {
 const isNumber = (value) =>
   typeof value === "number" && !Number.isNaN(value);
 
-// Seasonal presentation is intentionally isolated behind one switch. Set this
-// to false (or deploy with VITE_HOLIDAY_THEME=false) to restore the standard UI.
-const HOLIDAY_THEME_ENABLED = import.meta.env.VITE_HOLIDAY_THEME !== "false";
+// The standard site is the default. Set VITE_HOLIDAY_THEME=true to opt in.
+const HOLIDAY_THEME_ENABLED = import.meta.env.VITE_HOLIDAY_THEME === "true";
 const MRKTRALLY_LOGO_SRC = HOLIDAY_THEME_ENABLED
   ? "/holiday/mrktrally-christmas-logo.png"
   : "/mrktrally-icon.png";
