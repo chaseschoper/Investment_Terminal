@@ -7216,6 +7216,9 @@ const normalizeFmpAnnualEstimateRows = (rows = [], options = {}) => {
   const todayUtc = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
   const currentYear = now.getUTCFullYear();
   const maxFutureYear = currentYear + (options.maxFutureYears ?? 6);
+  const earliestDate = options.lastReportedEnd
+    ? new Date(`${options.lastReportedEnd}T23:59:59Z`)
+    : todayUtc;
 
   return (Array.isArray(rows) ? rows : rows ? [rows] : [])
     .filter((row) => !symbol || String(row.symbol || "").trim().toUpperCase() === symbol)
@@ -7226,7 +7229,7 @@ const normalizeFmpAnnualEstimateRows = (rows = [], options = {}) => {
     .filter((row) => {
       if (Number.isNaN(row.estimateDate.getTime())) return false;
       const year = row.estimateDate.getUTCFullYear();
-      return row.estimateDate >= todayUtc && year >= currentYear && year <= maxFutureYear;
+      return row.estimateDate >= earliestDate && year <= maxFutureYear;
     })
     .sort((a, b) => a.estimateDate - b.estimateDate);
 };
@@ -7264,20 +7267,21 @@ const normalizeFmpAnnualEstimateBlocks = (rows = []) =>
       )
     );
 
+const fetchFmpAnnualEstimateRows = (symbol) =>
+  getFmpFastData(`annual-analyst-estimates:${symbol}`, "https://financialmodelingprep.com/stable/analyst-estimates", {
+    params: { symbol, period: "annual", limit: 10 },
+    timeout: 2600,
+    ttlMs: 30 * 60 * 1000,
+    emptyTtlMs: 2 * 60 * 1000,
+    allowEmptyArray: true
+  });
+
 async function fetchFmpFutureAnnualEstimateBlocks(ticker) {
   const symbol = String(ticker || "").trim().toUpperCase();
   if (!symbol || !process.env.FMP_API_KEY || !canUseFmp()) return null;
   try {
-    const rows = await getFmpFastData(`annual-analyst-estimates:${symbol}`, "https://financialmodelingprep.com/stable/analyst-estimates", {
-      params: {
-        symbol,
-        period: "annual",
-        limit: 10
-      },
-      timeout: 2600,
-      ttlMs: 30 * 60 * 1000,
-      emptyTtlMs: 1000
-    });
+    const rows = await fetchFmpAnnualEstimateRows(symbol);
+    if (!Array.isArray(rows)) return null;
     return normalizeFmpAnnualEstimateBlocks(
       normalizeFmpAnnualEstimateRows(rows, { symbol, maxFutureYears: 6 })
     );
@@ -17825,6 +17829,66 @@ app.get("/api/stock-summary/:ticker", async (req, res) => {
     console.log("Stock summary failed:", req.params.ticker, err.response?.status || err.message);
     return res.status(502).json({ error: "Stock summary unavailable" });
   }
+});
+
+app.get("/api/annual-outlook/:ticker", async (req, res) => {
+  const requestedTicker = String(req.params.ticker).trim().toUpperCase();
+  const symbol = TICKER_ALIASES[requestedTicker] || requestedTicker;
+  if (!/^[A-Z0-9][A-Z0-9.-]{0,11}$/.test(symbol)) {
+    return res.status(400).json({ error: "Invalid ticker" });
+  }
+
+  const [estimateRows, statementRows] = await Promise.all([
+    fetchFmpAnnualEstimateRows(symbol),
+    getFmpFastData(`annual-outlook-statements:${symbol}`, "https://financialmodelingprep.com/stable/income-statement", {
+      params: { symbol, period: "annual", limit: 2 },
+      timeout: 2600,
+      ttlMs: 30 * 60 * 1000,
+      allowEmptyArray: true
+    })
+  ]);
+  const today = new Date().toISOString().slice(0, 10);
+  const statements = (Array.isArray(statementRows) ? statementRows : [])
+    .filter((row) => row.symbol === symbol && /^\d{4}-\d{2}-\d{2}$/.test(row.date || "") && row.date <= today)
+    .sort((a, b) => b.date.localeCompare(a.date));
+  const latest = statements[0];
+  if (!latest || !Array.isArray(estimateRows)) {
+    return res.status(503).json({ error: "Annual outlook is temporarily unavailable." });
+  }
+
+  const fiscalYearFor = (row) => firstFiniteNumber(row.fiscalYear, row.calendarYear, row.date.slice(0, 4));
+  const fiscalYear = fiscalYearFor(latest);
+  const fiscalEnd = Date.parse(latest.date);
+  const annualPeriods = normalizeFmpAnnualEstimateBlocks(
+    normalizeFmpAnnualEstimateRows(estimateRows, { symbol, lastReportedEnd: latest.date })
+  )
+    .map((row) => ({
+      ...row,
+      fiscalYear: fiscalYear + Math.round((Date.parse(row.date) - fiscalEnd) / (365.25 * 86400000))
+    }))
+    .filter((row) => row.fiscalYear > fiscalYear);
+  const currency = firstText(latest.reportedCurrency, latest.currency, "USD");
+  const adr = FOREIGN_ADR_CONFIG[symbol];
+  const rate = await fetchUsdRate(currency, adr?.fallbackUsdRate);
+  if (!rate) return res.status(503).json({ error: "Annual outlook currency conversion is unavailable." });
+  const convertEstimate = (row) => adr
+    ? normalizeForeignAdrEstimateBlock(row, adr, rate, null)
+    : convertGenericEstimateBlockToUsd(row, rate, { sourceCurrency: currency });
+  const reported = statements.map((row) => {
+    const eps = firstFiniteNumber(row.epsDiluted, row.eps);
+    return {
+      date: row.date,
+      fiscalYear: fiscalYearFor(row),
+      revenue: toNumberOrNull(row.revenue),
+      earnings: toNumberOrNull(row.netIncome),
+      eps: eps === null ? null : eps * (currency === "USD" ? 1 : adr?.adrRatio || 1),
+      ebitda: toNumberOrNull(row.ebitda),
+      ebit: toNumberOrNull(row.ebit),
+      sgaExpense: toNumberOrNull(row.sellingGeneralAndAdministrativeExpenses),
+      isActual: true
+    };
+  }).map((row) => convertMoneyFields(row, rate, ["revenue", "earnings", "eps", "ebitda", "ebit", "sgaExpense"]));
+  return res.json({ reported, estimates: annualPeriods.map(convertEstimate) });
 });
 
 app.get("/api/stock-sidecars/:ticker", async (req, res) => {

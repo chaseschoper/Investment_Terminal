@@ -2699,7 +2699,14 @@ const getMarketIndexTone = (percentChange) => {
   return "neutral";
 };
 
-const PROJECTION_YEARS = [2026, 2027, 2028, 2029, 2030];
+const PROJECTION_YEARS = [2027, 2028, 2029, 2030, 2031];
+
+// January and early-February year-ends close the preceding operating year.
+const projectionPeriodYear = ({ date } = {}) => {
+  const [year, month, day] = String(date || "").split("-").map(Number);
+  if (!year || !month || !day) return null;
+  return year - Number(month === 1 || (month === 2 && day <= 7));
+};
 const PROJECTION_CASES = [
   { id: "bull", label: "Bull Case" },
   { id: "base", label: "Base Case" },
@@ -5467,6 +5474,7 @@ const [hasMeaningfulSavedLists, setHasMeaningfulSavedLists] =
   const [stockOverviewExtrasExhaustedSymbol, setStockOverviewExtrasExhaustedSymbol] =
     useState("");
   const [activeStockOverviewSection, setActiveStockOverviewSection] = useState("");
+  const [annualOutlook, setAnnualOutlook] = useState(null);
   const [activeMetricGroup, setActiveMetricGroup] = useState("");
   const [metricGroupLoadState, setMetricGroupLoadState] = useState({});
   const [metricGroupRetryToken, setMetricGroupRetryToken] = useState(0);
@@ -7307,6 +7315,21 @@ useEffect(() => {
     }
 
   }, [ticker, activePage]);
+
+  useEffect(() => {
+    if (!ticker || (activePage !== "projections" &&
+      !(activePage === "overview" && activeStockOverviewSection === "estimates"))) return;
+    const controller = new AbortController();
+    axios.get(`${API_URL}/api/annual-outlook/${encodeURIComponent(ticker)}`, {
+      signal: controller.signal,
+      timeout: 8500
+    }).then(({ data }) => {
+      if (!controller.signal.aborted) setAnnualOutlook({ symbol: ticker, data });
+    }).catch(() => {
+      if (!controller.signal.aborted) setAnnualOutlook({ symbol: ticker, data: null });
+    });
+    return () => controller.abort();
+  }, [ticker, activePage, activeStockOverviewSection]);
 
   useEffect(() => {
     const symbol = String(ticker || "").trim().toUpperCase();
@@ -9171,27 +9194,8 @@ const refreshQuarterlyChartHistory = () => {
   loadStock(symbol, 0, requestId);
 };
 
-const estimateFromHistoryYear = (year, fallback = {}) => {
-  const row = financialHistory.find(
-    (item) => Number(item?.year) === year
-  );
-
-  if (!row) return fallback;
-
-  return {
-    fiscalYear: Number(row.year),
-    label: `${row.year} Fiscal Year`,
-    isActual: true,
-    revenue: isNumber(row.revenue) ? row.revenue * 1e9 : fallback.revenue,
-    earnings: isNumber(row.earnings) ? row.earnings * 1e9 : fallback.earnings,
-    eps: isNumber(row.eps) ? row.eps : fallback.eps,
-    ebitda: isNumber(row.ebitda) ? row.ebitda * 1e9 : fallback.ebitda,
-    ebit: isNumber(row.ebit) ? row.ebit * 1e9 : fallback.ebit,
-    sgaExpense: isNumber(row.sgaExpense) ? row.sgaExpense * 1e9 : fallback.sgaExpense
-  };
-};
-
-const latestCompletedEstimateYear = [...financialHistory]
+const currentAnnualOutlook = annualOutlook?.symbol === ticker ? annualOutlook : null;
+const cachedReportedYears = financialHistory
   .filter((row) =>
     Number.isFinite(Number(row?.year)) &&
     !row?.isInterim &&
@@ -9199,15 +9203,21 @@ const latestCompletedEstimateYear = [...financialHistory]
     Number(row.year) <= new Date().getFullYear() &&
     (isNumber(row.revenue) || isNumber(row.earnings) || isNumber(row.eps))
   )
-  .sort((a, b) => Number(a.year) - Number(b.year))
-  .at(-1)?.year;
-const previousYearLabel = latestCompletedEstimateYear
-  ? `${latestCompletedEstimateYear} Fiscal Year`
-  : "Previous Year";
-const previousYearEstimate = estimateFromHistoryYear(
-  latestCompletedEstimateYear,
-  stockData?.analystEstimates?.currentYear
-);
+  .sort((a, b) => Number(b.year) - Number(a.year))
+  .slice(0, 2)
+  .map((row) => ({
+    fiscalYear: Number(row.year),
+    date: row.date,
+    isActual: true,
+    revenue: isNumber(row.revenue) ? row.revenue * 1e9 : null,
+    earnings: isNumber(row.earnings) ? row.earnings * 1e9 : null,
+    eps: row.eps,
+    ebitda: isNumber(row.ebitda) ? row.ebitda * 1e9 : null,
+    ebit: isNumber(row.ebit) ? row.ebit * 1e9 : null,
+    sgaExpense: isNumber(row.sgaExpense) ? row.sgaExpense * 1e9 : null
+  }));
+const reportedEstimateYears = currentAnnualOutlook?.data?.reported ?? cachedReportedYears;
+const previousYearEstimate = reportedEstimateYears[0];
 const nextQuarterSource =
   stockData?.analystEstimates?.nextQuarter || {};
 const nextQuarterEstimate = {
@@ -9249,6 +9259,7 @@ const nextYearEstimate = {
 };
 const normalizeEstimateYear = (estimate = {}, fallback = {}) => ({
   fiscalYear: isNumber(estimate.fiscalYear) ? estimate.fiscalYear : fallback.fiscalYear,
+  date: estimate.date || null,
   label: isNumber(estimate.fiscalYear)
     ? `${estimate.fiscalYear} Fiscal Year`
     : fallback.label || "Fiscal Year",
@@ -9261,15 +9272,16 @@ const normalizeEstimateYear = (estimate = {}, fallback = {}) => ({
   numAnalystsRevenue: isNumber(estimate.numAnalystsRevenue) ? estimate.numAnalystsRevenue : null,
   numAnalystsEps: isNumber(estimate.numAnalystsEps) ? estimate.numAnalystsEps : null,
   source: estimate.source || fallback.source || null,
-  isActual: Boolean(fallback.isActual)
+  isActual: Boolean(estimate.isActual)
 });
-const estimateFutureYearSources = Array.isArray(stockData?.analystEstimates?.futureYears)
-  ? stockData.analystEstimates.futureYears
-  : [];
+const cachedFutureYears = stockData?.analystEstimates?.futureYears;
+const estimateFutureYearSources = currentAnnualOutlook?.data?.estimates ??
+  (cachedFutureYears?.length ? cachedFutureYears : [currentYearEstimate, nextYearEstimate]);
 const estimateFutureYears = estimateFutureYearSources
   .map((estimate) => normalizeEstimateYear(estimate))
   .filter((estimate) =>
     isNumber(estimate.fiscalYear) &&
+    estimate.fiscalYear > (previousYearEstimate?.fiscalYear ?? 0) &&
     (
       isNumber(estimate.revenue) ||
       isNumber(estimate.earnings) ||
@@ -9280,34 +9292,10 @@ const estimateFutureYears = estimateFutureYearSources
     )
   )
   .sort((a, b) => a.fiscalYear - b.fiscalYear);
-const estimateCurrentYearCard = normalizeEstimateYear(
-  estimateFutureYears[0] || currentYearEstimate,
-  currentYearEstimate
-);
-const estimateNextYearCard = normalizeEstimateYear(
-  estimateFutureYears[1] || nextYearEstimate,
-  nextYearEstimate
-);
 const estimateYearCards = [
-  normalizeEstimateYear(previousYearEstimate, {
-    fiscalYear: Number(latestCompletedEstimateYear),
-    label: previousYearLabel,
-    isActual: true
-  }),
-  ...(
-    estimateFutureYears.length
-      ? estimateFutureYears
-      : [estimateCurrentYearCard, estimateNextYearCard].filter((estimate) =>
-          isNumber(estimate.revenue) || isNumber(estimate.earnings) || isNumber(estimate.eps)
-        )
-  )
-].filter((estimate, index, rows) =>
-  (isNumber(estimate.fiscalYear) || index === 0) &&
-  rows.findIndex((row) =>
-    row.fiscalYear === estimate.fiscalYear &&
-    Boolean(row.isActual) === Boolean(estimate.isActual)
-  ) === index
-);
+  ...(previousYearEstimate ? [normalizeEstimateYear(previousYearEstimate)] : []),
+  ...estimateFutureYears
+].filter((estimate, index, rows) => rows.findIndex((row) => row.fiscalYear === estimate.fiscalYear) === index);
 const estimateMetricConfig = [
   { key: "revenue", label: "Revenue", format: formatEstimateMoney },
   { key: "earnings", label: "Net Income", format: formatEstimateMoney },
@@ -9316,8 +9304,8 @@ const estimateMetricConfig = [
   { key: "ebit", label: "EBIT Avg", format: formatEstimateMoney },
   { key: "sgaExpense", label: "SG&A Expense Avg", format: formatEstimateMoney }
 ];
-const estimateGrowthCells = estimateYearCards.slice(1).flatMap((estimate, index) => {
-  const previousEstimate = estimateYearCards[index];
+const estimateGrowthCells = estimateYearCards.filter((estimate) => !estimate.isActual).flatMap((estimate) => {
+  const previousEstimate = estimateYearCards.find((row) => row.fiscalYear === estimate.fiscalYear - 1);
   return estimateMetricConfig.map((metric) => ({
     key: `${estimate.fiscalYear}-${metric.key}`,
     year: estimate.fiscalYear,
@@ -10048,26 +10036,26 @@ const renderFundamentalChartDot = (props, options = {}) => {
     />
   );
 };
-const projectionEstimateGrowthByYear = estimateYearCards.slice(1).reduce((items, estimate, index) => {
-  const projectionYear = PROJECTION_YEARS[index];
-  const previousEstimate = estimateYearCards[index];
-  if (!projectionYear || !previousEstimate) return items;
-  return {
-    ...items,
-    [projectionYear]: {
-      revenue: calculateEstimateGrowth(estimate.revenue, previousEstimate.revenue),
-      earnings: calculateEstimateGrowth(estimate.earnings, previousEstimate.earnings)
-    }
-  };
-}, {});
-const currentYearRevenueGrowth = calculateEstimateGrowth(
-  estimateCurrentYearCard?.revenue,
-  previousYearEstimate?.revenue
+const datedAnnualPeriod = [...reportedEstimateYears, ...estimateFutureYears].find((row) => projectionPeriodYear(row));
+const projectionFiscalOffset = datedAnnualPeriod
+  ? datedAnnualPeriod.fiscalYear - projectionPeriodYear(datedAnnualPeriod)
+  : 0;
+const projectionPeriods = new Map(
+  [...estimateFutureYears, ...reportedEstimateYears].map((row) => [
+    projectionPeriodYear(row) ?? row.fiscalYear - projectionFiscalOffset,
+    row
+  ])
 );
-const currentYearEarningsGrowth = calculateEstimateGrowth(
-  estimateCurrentYearCard?.earnings,
-  previousYearEstimate?.earnings
-);
+const projectionBaseYear = PROJECTION_YEARS[0];
+const projectionBasePeriod = projectionPeriods.get(projectionBaseYear);
+const projectionPriorPeriod = projectionPeriods.get(projectionBaseYear - 1);
+const projectionEstimateGrowth = (year, field) => {
+  const period = projectionPeriods.get(year);
+  const prior = projectionPeriods.get(year - 1);
+  return period?.fiscalYear === prior?.fiscalYear + 1
+    ? calculateEstimateGrowth(period[field], prior[field])
+    : null;
+};
 const projectionSymbol = String(ticker || stockData?.symbol || "").toUpperCase();
 const projectionPriceRequestKey = buildResearchPriceRequestKey("projections", [projectionSymbol]);
 const hasCurrentProjectionPriceSnapshot =
@@ -10110,12 +10098,11 @@ const getProjectionInputValue = (caseId, key, year) => {
   const savedValue = caseSettings?.[key]?.[year];
   if (savedValue !== undefined) return savedValue;
 
-  if (key === "revenueGrowth" && isNumber(projectionEstimateGrowthByYear[year]?.revenue)) {
-    return projectionEstimateGrowthByYear[year].revenue.toFixed(2);
-  }
-
-  if (key === "netIncomeGrowth" && isNumber(projectionEstimateGrowthByYear[year]?.earnings)) {
-    return projectionEstimateGrowthByYear[year].earnings.toFixed(2);
+  const growthField = key === "revenueGrowth" ? "revenue" : key === "netIncomeGrowth" ? "earnings" : null;
+  if (growthField) {
+    const growth = projectionEstimateGrowth(year, growthField);
+    if (isNumber(growth)) return growth.toFixed(2);
+    if (year === projectionBaseYear && isNumber(projectionBasePeriod?.[growthField])) return "";
   }
 
   return getProjectionAssumptionValue(caseSettings, key, year);
@@ -10142,43 +10129,50 @@ const projectionShareBaseMillions = firstNumber(
 const projectionShareBase =
   isNumber(projectionShareBaseMillions) && projectionShareBaseMillions > 0
     ? projectionShareBaseMillions * 1000000
-    : isNumber(estimateCurrentYearCard?.earnings) && isNumber(estimateCurrentYearCard?.eps) && estimateCurrentYearCard.eps !== 0
-      ? estimateCurrentYearCard.earnings / estimateCurrentYearCard.eps
+    : isNumber(projectionBasePeriod?.earnings) && isNumber(projectionBasePeriod?.eps) && projectionBasePeriod.eps !== 0
+      ? projectionBasePeriod.earnings / projectionBasePeriod.eps
       : null;
 const buildProjectionRows = (caseId) => PROJECTION_YEARS.reduce((rows, year) => {
   const previousRow = rows.at(-1);
-  const isBaseYear = year === PROJECTION_YEARS[0];
-  const revenueGrowthRate = isBaseYear
-    ? null
-    : parseInputPercent(getProjectionInputValue(caseId, "revenueGrowth", year)) ?? 0;
-  const netIncomeGrowthRate = isBaseYear
-    ? null
-    : parseInputPercent(getProjectionInputValue(caseId, "netIncomeGrowth", year)) ?? 0;
+  const isBaseYear = year === projectionBaseYear;
+  const revenueGrowthInput = parseInputNumber(getProjectionInputValue(caseId, "revenueGrowth", year));
+  const netIncomeGrowthInput = parseInputNumber(getProjectionInputValue(caseId, "netIncomeGrowth", year));
+  const revenueGrowthRate = revenueGrowthInput === null ? null : revenueGrowthInput / 100;
+  const netIncomeGrowthRate = netIncomeGrowthInput === null ? null : netIncomeGrowthInput / 100;
   const sharesGrowthRate = isBaseYear
     ? parseInputPercent(getProjectionInputValue(caseId, "sharesGrowth", year)) ?? 0
     : parseInputPercent(getProjectionInputValue(caseId, "sharesGrowth", year)) ?? 0;
   const baseRevenueOverride = parseProjectionMoneyInput(getProjectionInputValue(caseId, "revenue", year));
   const baseNetIncomeOverride = parseProjectionMoneyInput(getProjectionInputValue(caseId, "netIncome", year));
   const baseSharesOverride = parseProjectionSharesInput(getProjectionInputValue(caseId, "shares", year));
-  const hasBaseNetIncomeOverride = baseNetIncomeOverride !== null;
   const hasBaseSharesOverride = baseSharesOverride !== null;
+  const savedCase = projectionSettingsByCase[caseId];
+  const useBaseRevenueGrowth = isNumber(revenueGrowthRate) && isNumber(projectionPriorPeriod?.revenue) &&
+    (String(savedCase?.revenueGrowth?.[year] ?? "").trim() !== "" || !isNumber(projectionBasePeriod?.revenue));
+  const useBaseIncomeGrowth = isNumber(netIncomeGrowthRate) && isNumber(projectionPriorPeriod?.earnings) &&
+    (String(savedCase?.netIncomeGrowth?.[year] ?? "").trim() !== "" || !isNumber(projectionBasePeriod?.earnings));
   const revenue = isBaseYear
-    ? firstNumber(baseRevenueOverride, estimateCurrentYearCard?.revenue)
+    ? firstNumber(baseRevenueOverride, useBaseRevenueGrowth
+      ? projectionPriorPeriod.revenue * (1 + revenueGrowthRate)
+      : projectionBasePeriod?.revenue)
     : isNumber(previousRow?.revenue)
-      ? previousRow.revenue * (1 + revenueGrowthRate)
+      ? previousRow.revenue * (1 + (revenueGrowthRate ?? 0))
       : null;
   const netIncome = isBaseYear
-    ? firstNumber(baseNetIncomeOverride, estimateCurrentYearCard?.earnings)
+    ? firstNumber(baseNetIncomeOverride, useBaseIncomeGrowth
+      ? projectNetIncomeWithGrowth(projectionPriorPeriod.earnings, netIncomeGrowthRate)
+      : projectionBasePeriod?.earnings)
     : isNumber(previousRow?.netIncome)
-      ? projectNetIncomeWithGrowth(previousRow.netIncome, netIncomeGrowthRate)
+      ? projectNetIncomeWithGrowth(previousRow.netIncome, netIncomeGrowthRate ?? 0)
       : null;
   const shares = isBaseYear
     ? firstNumber(baseSharesOverride, projectionShareBase)
     : isNumber(previousRow?.shares)
       ? previousRow.shares * (1 + sharesGrowthRate)
       : null;
-  const eps = isBaseYear && isNumber(estimateCurrentYearCard?.eps) && !hasBaseNetIncomeOverride && !hasBaseSharesOverride
-    ? estimateCurrentYearCard.eps
+  const eps = isBaseYear && isNumber(projectionBasePeriod?.eps) &&
+    baseNetIncomeOverride === null && !useBaseIncomeGrowth && !hasBaseSharesOverride
+    ? projectionBasePeriod.eps
     : isNumber(netIncome) && isNumber(shares) && shares !== 0
       ? netIncome / shares
       : null;
@@ -10191,9 +10185,9 @@ const buildProjectionRows = (caseId) => PROJECTION_YEARS.reduce((rows, year) => 
   rows.push({
     year,
     revenue,
-    revenueGrowth: isBaseYear ? currentYearRevenueGrowth : revenueGrowthRate * 100,
+    revenueGrowth: isBaseYear ? calculateEstimateGrowth(revenue, projectionPriorPeriod?.revenue) : (revenueGrowthRate ?? 0) * 100,
     netIncome,
-    netIncomeGrowth: isBaseYear ? currentYearEarningsGrowth : netIncomeGrowthRate * 100,
+    netIncomeGrowth: isBaseYear ? calculateEstimateGrowth(netIncome, projectionPriorPeriod?.earnings) : (netIncomeGrowthRate ?? 0) * 100,
     netIncomeMargin: isNumber(netIncome) && isNumber(revenue) && revenue !== 0
       ? (netIncome / revenue) * 100
       : null,
@@ -12422,6 +12416,7 @@ const exportAnalystEstimates = () => ({
       type: "table", title: "Fiscal-year estimates",
       columns: ["Metric", ...estimateYearCards.map((year) => `${year.fiscalYear || year.label} ${year.isActual ? "Actual" : "Estimate"}`)],
       rows: [
+        ["Fiscal period end", ...estimateYearCards.map((year) => year.date ? formatShortDate(year.date) : "—")],
         ...estimateMetricConfig.map(({ key, label, format }) => [label, ...estimateYearCards.map((year) => format(year[key]))]),
         ["Revenue analysts", ...estimateYearCards.map((year) => year.numAnalystsRevenue ?? "—")],
         ["EPS analysts", ...estimateYearCards.map((year) => year.numAnalystsEps ?? "—")]
@@ -12437,8 +12432,8 @@ const exportAnalystEstimates = () => ({
     },
     {
       type: "table", title: "Estimated year-over-year growth",
-      columns: ["Metric", ...estimateYearCards.slice(1).map(({ fiscalYear }) => String(fiscalYear || "Future"))],
-      rows: estimateYearCards.length > 1
+      columns: ["Metric", ...estimateYearCards.filter((year) => !year.isActual).map(({ fiscalYear }) => String(fiscalYear))],
+      rows: estimateGrowthCells.length
         ? estimateGrowthRows.map((row) => [row.label, ...row.cells.map(({ value }) => formatPercent(value))]) : []
     },
     {
@@ -16369,6 +16364,9 @@ return (
       )}
   </div>
 
+  {currentAnnualOutlook && !currentAnnualOutlook.data && (
+    <p>Live annual estimates are temporarily unavailable. Showing saved data where available.</p>
+  )}
   <div className="estimate-card-grid">
     {estimateYearCards.map((estimate) => (
       <article
@@ -16390,6 +16388,10 @@ return (
         </div>
 
         <div className="estimate-year-card-rows">
+          {estimate.date && <div className="estimate-year-row">
+            <span>Fiscal period end</span>
+            <strong>{formatShortDate(estimate.date)}{!estimate.isActual && estimate.date < toLocalIsoDate(new Date()) ? " · Results pending" : ""}</strong>
+          </div>}
           {estimateMetricConfig.map((metric) => (
             <div className="estimate-year-row" key={`${estimate.fiscalYear}-${metric.key}`}>
               <span>{metric.label}</span>
@@ -16843,6 +16845,32 @@ return (
   <div className="projection-save-note">Saved automatically for {projectionSymbol || "this stock"}.</div>
 
   <div className="projection-case-stack">
+    <section className="projection-case" aria-labelledby="projection-consensus-title">
+      <h3 id="projection-consensus-title">Reported results and analyst consensus</h3>
+      <p>January and early-February fiscal year-ends appear under the preceding projection year. Scenario growth defaults to 10% when year-over-year consensus is unavailable.</p>
+      {currentAnnualOutlook && !currentAnnualOutlook.data && <p>Live annual estimates are temporarily unavailable. Showing saved data where available.</p>}
+      <div className="projections-table-wrap">
+        <table className="projections-table">
+          <thead><tr><th scope="col">Metric</th>{PROJECTION_YEARS.map((year) => <th scope="col" key={year}>{year}</th>)}</tr></thead>
+          <tbody>
+            <tr>
+              <th scope="row">Fiscal period</th>
+              {PROJECTION_YEARS.map((year) => {
+                const period = projectionPeriods.get(year);
+                return <td key={year}>{period
+                  ? `FY ${period.fiscalYear}${period.date ? ` · ${formatShortDate(period.date)}` : ""}${period.isActual ? " · Reported" : ""}`
+                  : "Unavailable"}</td>;
+              })}
+            </tr>
+            {estimateMetricConfig.slice(0, 3).map(({ key, label, format }) => (
+              <tr key={key}><th scope="row">{label}</th>{PROJECTION_YEARS.map((year) => (
+                <td key={year}>{format(projectionPeriods.get(year)?.[key])}</td>
+              ))}</tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
     {projectionCases.map((projectionCase) => (
       <div className={`projection-case projection-case-${projectionCase.id}`} key={projectionCase.id}>
         <h3>{projectionCase.label}</h3>
