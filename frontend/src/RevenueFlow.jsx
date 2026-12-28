@@ -46,7 +46,7 @@ function FilingSource({ item }) {
 function RevenueFlowResults({ apiUrl, company, data }) {
   const { latest, prior, directCosts, filingAdjustments } = data;
   const [view, setView] = useState("");
-  const breakdowns = data.breakdowns ?? (data.breakdown ? [data.breakdown] : []);
+  const breakdowns = data.breakdowns ?? (data.breakdown ? [{ kind: "product", ...data.breakdown }] : []);
   const breakdown = breakdowns.find((row) => row.kind === view) || breakdowns[0];
   const flow = buildRevenueFlow(latest, breakdown, directCosts, filingAdjustments);
   const fmt = revenueFlowFormatters(latest.currency);
@@ -88,14 +88,19 @@ function RevenueFlowResults({ apiUrl, company, data }) {
       <section className="revenue-flow-figure" aria-labelledby="revenue-flow-diagram-title">
         <div className="revenue-flow-figure-header">
           <h3 id="revenue-flow-diagram-title">{diagramTitle}</h3>
-          {breakdowns.length > 1 && <div className="revenue-flow-period-controls" role="group" aria-label="Revenue breakdown">
-            {breakdowns.map(({ kind }) => <button type="button" key={kind} aria-pressed={breakdown.kind === kind}
-              onClick={() => setView(kind)}>{revenueViews[kind]}</button>)}
-          </div>}
+          <div className="revenue-flow-period-controls" role="group" aria-label="Revenue breakdown">
+            {Object.entries(revenueViews).map(([kind, label]) => {
+              const available = breakdowns.some((item) => item.kind === kind);
+              return <button type="button" key={kind} aria-pressed={breakdown?.kind === kind} disabled={!available}
+                title={available ? undefined : `${label} is unavailable for this reporting period`}
+                onClick={() => setView(kind)}>{label}</button>;
+            })}
+          </div>
         </div>
         <FlowDiagram diagram={diagram} symbol={company.symbol} />
-        {diagram.signed && <p>The floating bars show the change between subtotals. A subtotal below the zero line is a loss.</p>}
+        {diagram.signed && <p>Each connected group explains the change between two subtotals. Bars below the zero line show losses.</p>}
         {!breakdown && <p>Segment data is unavailable for this period. The diagram shows consolidated results.</p>}
+        {breakdown?.note && <p>{breakdown.note}</p>}
       </section>
 
       <div className="revenue-flow-detail-grid">

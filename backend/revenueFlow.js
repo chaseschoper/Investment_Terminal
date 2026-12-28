@@ -163,4 +163,105 @@ function deriveQuarterSegments(annual, yearToDate, total) {
   return reconcileRevenueSegments(annual.map((row) => ({ ...row, value: row.value - prior.get(identity(row)).value })), total, true);
 }
 
-module.exports = { extractSecFlowDetails, reconcileRevenueSegments, deriveQuarterSegments };
+function readReleaseRevenueTables(html, statement) {
+  // The supplied statement currency also guards against parsing constant-currency or foreign-currency amounts.
+  if (statement.currency !== "USD" || !Number.isFinite(statement.revenue)) return [];
+  const $ = cheerio.load(html, { xml: { xmlMode: false } });
+  const firstDate = /\b(?:\d{4}-\d{2}-\d{2}|\d{1,2}\/\d{1,2}\/\d{4}|(?:January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{1,2},?\s+\d{4})\b/i;
+  return $("table").toArray().flatMap((table) => {
+    const cells = $(table).find("tr").toArray().map((row) =>
+      $(row).children("td, th").toArray().map((cell) => $(cell).text().trim().replace(/\s+/g, " ")).filter(Boolean)
+    ).filter((row) => row.length);
+    const head = cells.slice(0, 9).flat().join(" ");
+    const dateText = head.match(firstDate)?.[0];
+    const parsedDate = dateText ? new Date(dateText + " UTC") : null;
+    if (!parsedDate || Number.isNaN(parsedDate.getTime()) || parsedDate.toISOString().slice(0, 10) !== statement.date) return [];
+    if (!/three months|quarter ended/i.test(head) || !/revenue|sales/i.test(head)) return [];
+    if (/constant currency|euros in|in euros|in renminbi/i.test(head) && !/dollars? in|in millions of dollars|USD/i.test(head)) return [];
+    const unit = /\bin (?:USD )?millions\b|\bmillions of (?:U\.S\. )?dollars\b/i.test(head) ? 1e6 :
+      /\bin (?:USD )?thousands\b|\bthousands of (?:U\.S\. )?dollars\b/i.test(head) ? 1e3 : null;
+    if (!unit) return [];
+    const rows = cells.map(([label, ...rest]) => {
+      const values = rest.filter((text) => text !== "$" && text !== "USD");
+      const column = values[0] === "(" ? values.slice(0, 3).join("") : values[0] || "";
+      const value = /^\(?-?[\d,]+(?:\.\d+)?\)?$/.test(column)
+        ? Number(column.replace(/[,)]/g, "").replace("(", "-")) * unit
+        : /^[-—–]$/.test(column) ? 0 : null;
+      return { label, value };
+    });
+    return [{ head, unit, rows }];
+  });
+}
+
+function reconcileReleaseRows(rows, revenue, unit) {
+  if (!Number.isFinite(revenue) || rows.length < 2 || rows.some((row) => !Number.isFinite(row?.value))) return [];
+  const total = rows.reduce((sum, row) => sum + row.value, 0);
+  if (Math.abs(total - revenue) > Math.min(unit, revenue * .001)) return [];
+  return reconcileRevenueSegments(rows, revenue, true);
+}
+
+function extractNikeReleaseViews({ head, rows, unit }, statement) {
+  if (!/DIVISIONAL REVENUES/i.test(head)) return [];
+  const total = rows.find(({ label }) => /^TOTAL NIKE,? INC\.? REVENUES$/i.test(label));
+  const brand = rows.find(({ label }) => /^TOTAL NIKE BRAND$/i.test(label));
+  const converse = rows.find(({ label }) => /^Converse$/i.test(label));
+  const corporate = rows.find(({ label }) => /^Corporate\s*\(?\d?\)?$/i.test(label));
+  if (!total || !brand || !converse || !corporate || Math.abs(total.value - statement.revenue) > unit) return [];
+
+  const shared = [converse, { ...corporate, label: "Corporate revenue reconciliation" }];
+  const overview = [{ ...brand, label: "NIKE Brand" }, ...shared];
+  const business = reconcileReleaseRows(overview, statement.revenue, unit);
+  if (!business.length) return [];
+  const brandMixStart = rows.findIndex(({ label }) => /^NIKE Brand Revenues by[:\s]*$/i.test(label));
+  const brandMix = brandMixStart < 0 ? [] : rows.slice(brandMixStart + 1).filter(({ label, value }) =>
+    Number.isFinite(value) && /^(?:Footwear|Apparel|Equipment|Global Brand Divisions\s*\(?\d?\)?)$/i.test(label));
+  const unallocatedBrand = brandMix.find(({ label }) => /^Global Brand Divisions/i.test(label));
+  const product = reconcileReleaseRows([
+    ...brandMix.map((row) => row === unallocatedBrand ? { ...row, label: "Global Brand Divisions" } : row),
+    ...shared
+  ], statement.revenue, unit);
+
+  const regions = [
+    /^North America$/i, /^Europe,? Middle East (?:&|and) Africa$/i,
+    /^Greater China$/i, /^Asia Pacific (?:&|and) Latin America$/i
+  ].map((pattern) => {
+    const start = rows.findIndex(({ label }) => pattern.test(label));
+    const subtotal = start < 0 ? null : rows.slice(start + 1, start + 6).find(({ label }) => /^Total$/i.test(label));
+    return subtotal ? { label: rows[start].label, value: subtotal.value } : null;
+  });
+  const geography = regions.every(Boolean) && unallocatedBrand ? reconcileReleaseRows([
+    ...regions, { ...unallocatedBrand, label: "Global Brand Divisions" }, ...shared
+  ], statement.revenue, unit) : [];
+  return [
+    { kind: "product", segments: product, note: "Nike reports the product mix for NIKE Brand. Converse is reported separately." },
+    { kind: "business", segments: business, note: "NIKE Brand groups its geographic operating segments." },
+    { kind: "geography", segments: geography, note: "Converse, Global Brand Divisions, and the corporate adjustment are reported outside NIKE Brand’s geographic regions." }
+  ].filter(({ segments }) => segments.length);
+}
+
+function extractEarningsReleaseBreakdowns(html, statement, symbol) {
+  const tables = readReleaseRevenueTables(html, statement);
+  const results = new Map();
+  for (const table of tables) {
+    if (symbol === "NKE") {
+      for (const view of extractNikeReleaseViews(table, statement)) results.set(view.kind, view);
+    }
+    const { head, rows, unit } = table;
+    const title = head.split(/(?:three months|quarter ended)/i)[0];
+    const kind = /(?:revenue|sales) (?:by|from) (?:product|service)|(?:product|service) (?:revenues|sales)/i.test(title) ? "product" :
+      /(?:revenue|sales) (?:by|from) (?:region|geograph)|geographic(?:al)? (?:revenues|sales)/i.test(title) ? "geography" :
+      /(?:revenue|sales) (?:by|from) (?:business |operating )?segment|segment (?:revenues|sales)/i.test(title) ? "business" : null;
+    if (!kind || results.has(kind)) continue;
+    const last = rows.findIndex(({ label, value }) =>
+      /^(?:consolidated|total)(?: net)? (?:revenue|revenues|sales)$/i.test(label) && Math.abs(value - statement.revenue) <= unit);
+    if (last < 0) continue;
+    const entries = rows.slice(0, last)
+      .filter(({ label, value }) => Number.isFinite(value) && /[a-z]/i.test(label) && !isAggregate(label));
+    if (new Set(entries.map(({ label }) => keyOf(label))).size !== entries.length) continue;
+    const segments = reconcileReleaseRows(entries, statement.revenue, unit);
+    if (segments.length) results.set(kind, { kind, segments });
+  }
+  return [...results.values()];
+}
+
+module.exports = { extractSecFlowDetails, reconcileRevenueSegments, deriveQuarterSegments, extractEarningsReleaseBreakdowns };

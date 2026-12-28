@@ -14,7 +14,7 @@ const OpenAI = require("openai");
 const { PDFParse } = require("pdf-parse");
 const crypto = require("crypto");
 const { registerInstitutionalHoldings } = require("./institutionalHoldings");
-const { extractSecFlowDetails, reconcileRevenueSegments, deriveQuarterSegments } = require("./revenueFlow");
+const { extractSecFlowDetails, extractEarningsReleaseBreakdowns, reconcileRevenueSegments, deriveQuarterSegments } = require("./revenueFlow");
 
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
@@ -23609,7 +23609,6 @@ async function fetchSecRevenueFlowDetails(symbol, statement, cikHint, q4Basis) {
     );
     const forms = /^(FY|Q4)$/.test(statement.period) ? /^(10-K|20-F|40-F)$/ : /^10-Q$/;
     const filing = filings.find((item) => forms.test(item.form) && item.reportDate === statement.date);
-    if (!filing) return null;
     const loadFiling = async (item) => {
       const url = secArchivesDocumentUrl(cik, item.accessionNumber, item.primaryDocument);
       const response = await axios.get(url, {
@@ -23617,6 +23616,31 @@ async function fetchSecRevenueFlowDetails(symbol, statement, cikHint, q4Basis) {
       });
       return { html: response.data, url };
     };
+    const loadRelease = async () => {
+      const ended = Date.parse(statement.date);
+      const resultsFiling = filings.filter(({ form, items, filingDate }) => {
+        const lag = (Date.parse(filingDate) - ended) / 86400000;
+        return /^8-K(?:\/A)?$/.test(form) && String(items).split(/[,\s]+/).includes("2.02") && lag >= 0 && lag <= 75;
+      }).sort((a, b) => Number(b.filingDate === statement.filingDate) - Number(a.filingDate === statement.filingDate) ||
+        a.filingDate.localeCompare(b.filingDate))[0];
+      if (!resultsFiling) return [];
+      const { html } = await loadFiling(resultsFiling);
+      const $ = cheerio.load(html, { xml: { xmlMode: false } });
+      const exhibit = $("a[href]").toArray().map((element) => {
+        const anchor = $(element);
+        const name = String(anchor.attr("href") || "").replace(/^\.\//, "");
+        const text = anchor.text().trim();
+        const score = /press release|earnings release|financial results/i.test(text) ? 2 :
+          /(?:^|[^\d])99[._-]?1(?:[^\d]|$)/i.test(name + " " + text) ? 1 : 0;
+        return { name, score };
+      }).filter(({ name, score }) => score > 0 && /^[\w.-]+\.html?$/i.test(name))
+        .sort((a, b) => b.score - a.score)[0];
+      if (!exhibit) return [];
+      const release = await loadFiling({ ...resultsFiling, primaryDocument: exhibit.name });
+      return extractEarningsReleaseBreakdowns(release.html, statement, symbol)
+        .map((row) => ({ ...row, source: "SEC 8-K earnings release", url: release.url }));
+    };
+    if (!filing) return { breakdowns: statement.period === "FY" ? [] : await loadRelease() };
     const filingData = await loadFiling(filing);
     const { breakdowns, directCosts, adjustments } = extractSecFlowDetails(filingData.html, statement);
     const source = { source: `SEC ${filing.form}`, url: filingData.url };
@@ -23625,10 +23649,19 @@ async function fetchSecRevenueFlowDetails(symbol, statement, cikHint, q4Basis) {
       directCosts: directCosts.length ? { segments: directCosts, ...source } : null,
       adjustments: adjustments && Object.keys(adjustments).length ? { ...adjustments, ...source } : null
     };
+    const fillFromRelease = async () => {
+      if (statement.period !== "FY" && (!result.breakdowns.length || symbol === "NKE" && result.breakdowns.length < 3)) {
+        const otherViews = await loadRelease().catch(() => []);
+        for (const row of otherViews) {
+          if (!result.breakdowns.some(({ kind }) => kind === row.kind)) result.breakdowns.push(row);
+        }
+      }
+      return result;
+    };
     const q3Filing = q4Basis && filings.find((item) => item.form === "10-Q" && item.reportDate === q4Basis.date);
-    if (!q3Filing || (breakdowns.length === 3 && directCosts.length)) return result;
+    if (!q3Filing || (breakdowns.length === 3 && directCosts.length)) return fillFromRelease();
     const prior = await loadFiling(q3Filing).catch(() => null);
-    if (!prior) return result;
+    if (!prior) return fillFromRelease();
     const fullYear = extractSecFlowDetails(filingData.html, {
       ...statement, period: "FY", revenue: statement.revenue + q4Basis.revenue,
       costOfRevenue: q4Basis.costOfRevenue === null || statement.costOfRevenue === null ? null : statement.costOfRevenue + q4Basis.costOfRevenue
@@ -23645,7 +23678,7 @@ async function fetchSecRevenueFlowDetails(symbol, statement, cikHint, q4Basis) {
       const quarter = deriveQuarterSegments(fullYear.directCosts, nineMonths.directCosts, statement.costOfRevenue);
       if (quarter.length) result.directCosts = { segments: quarter, ...derived };
     }
-    return result;
+    return fillFromRelease();
   })().catch((error) => {
     console.log("SEC revenue flow segments skipped:", symbol, error.response?.status || error.code || error.name);
     return null;
@@ -23692,6 +23725,7 @@ app.get("/api/revenue-flow/:ticker", async (req, res) => {
   ];
   const normalize = (row) => ({
     date: row.date,
+    filingDate: row.filingDate,
     fiscalYear: firstFiniteNumber(row.fiscalYear, row.calendarYear),
     period: row.period,
     currency: String(row.reportedCurrency || "").toUpperCase(),

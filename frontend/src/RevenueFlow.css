@@ -45,6 +45,7 @@
   background: #133d45;
   color: #d6fff8;
 }
+.revenue-flow-period-controls button:disabled { opacity: .48; cursor: default; }
 .revenue-flow :focus-visible { outline: 2px solid #5eead4; outline-offset: 3px; }
 
 .revenue-flow-kpis {
