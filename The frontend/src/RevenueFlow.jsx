@@ -8,11 +8,20 @@ const summaryMetrics = [
   ["costOfRevenue", "Cost of revenue"], ["netIncome", "Net income"]
 ];
 const share = new Intl.NumberFormat("en-US", { style: "percent", maximumFractionDigits: 1 });
+const revenueViews = { product: "Products & services", business: "Business segments", geography: "Geography" };
+const supplementalMetrics = [
+  ["costAndExpenses", "Total costs and expenses"], ["depreciationAndAmortization", "Depreciation and amortization"],
+  ["netInterestIncome", "Net interest income / expense"], ["ebit", "EBIT"], ["ebitda", "EBITDA"],
+  ["eps", "Basic EPS"], ["epsDiluted", "Diluted EPS"]
+];
+const perShare = (value, currency) => new Intl.NumberFormat("en-US", {
+  minimumFractionDigits: 2, maximumFractionDigits: 4, ...(/^[A-Z]{3}$/.test(currency) ? { style: "currency", currency } : {})
+}).format(value);
 
 function FlowDiagram({ diagram, symbol }) {
   return (
     <div className="revenue-flow-diagram-scroll" tabIndex={0} role="region" aria-label="Scrollable income statement diagram">
-      <svg viewBox={`0 0 ${diagram.width} ${diagram.height}`} role="img"
+      <svg viewBox={`0 0 ${diagram.width} ${diagram.height}`} style={{ minWidth: Math.round(diagram.width * .76) }} role="img"
         aria-label={`${symbol} ${diagram.signed ? "income statement with signed values" : "revenue-to-net-income flow"}`}>
         {diagram.paths.map(({ d, color, opacity }, index) => <path key={index} d={d} fill={color} fillOpacity={opacity} />)}
         {diagram.rects.map(({ x, y, w, h, color }, index) => (
@@ -26,26 +35,38 @@ function FlowDiagram({ diagram, symbol }) {
   );
 }
 
+function FilingSource({ item }) {
+  if (!item?.url) return item?.source || null;
+  return <>
+    <a href={item.url} target="_blank" rel="noreferrer">{item.source}</a>
+    {item.priorUrl && <> (<a href={item.priorUrl} target="_blank" rel="noreferrer">Nine-month filing</a>)</>}
+  </>;
+}
+
 function RevenueFlowResults({ apiUrl, company, data }) {
-  const { latest, prior, breakdown } = data;
-  const flow = buildRevenueFlow(latest, breakdown);
+  const { latest, prior, directCosts } = data;
+  const [view, setView] = useState("");
+  const breakdowns = data.breakdowns ?? (data.breakdown ? [data.breakdown] : []);
+  const breakdown = breakdowns.find((row) => row.kind === view) || breakdowns[0];
+  const flow = buildRevenueFlow(latest, breakdown, directCosts);
   const fmt = revenueFlowFormatters(latest.currency);
-  const diagram = layoutRevenueFlow(flow, fmt.amount);
+  const diagram = layoutRevenueFlow(flow, fmt.amount, fmt.signed);
   const periodLabel = latest.period === "FY"
     ? `FY ${latest.fiscalYear || latest.date.slice(0, 4)}`
     : `${latest.period} FY ${latest.fiscalYear || latest.date.slice(0, 4)}`;
   const metrics = summaryMetrics.filter(([key]) => Number.isFinite(latest[key]));
+  const supplemental = supplementalMetrics.filter(([key]) => Number.isFinite(latest[key]) && latest[key] !== 0);
   const diagramTitle = diagram.signed ? "Signed income statement" : "Revenue to net income";
   const exportImage = () => ({
     title: "How It Makes Money",
-    subtitle: [company.name || company.symbol, periodLabel, `Ended ${latest.date}`, latest.currency].filter(Boolean).join(" · "),
+    subtitle: [company.name || company.symbol, periodLabel, revenueViews[breakdown?.kind], latest.currency].filter(Boolean).join(" · "),
     filename: `${company.symbol}-revenue-flow-${latest.date}`,
     companies: [company],
     blocks: [
       { type: "stats", title: "Reported results", items: metrics.map(([key, label]) => [label, fmt.amount(latest[key])]) },
       { type: "revenue-flow", title: diagramTitle, diagram }
     ],
-    footer: ["FMP income statement", breakdown?.source].filter(Boolean).join(" · ")
+    footer: [...new Set(["FMP income statement", breakdown?.source, directCosts?.source].filter(Boolean))].join(" · ")
   });
 
   return (
@@ -65,16 +86,26 @@ function RevenueFlowResults({ apiUrl, company, data }) {
       </dl>
 
       <section className="revenue-flow-figure" aria-labelledby="revenue-flow-diagram-title">
-        <h3 id="revenue-flow-diagram-title">{diagramTitle}</h3>
+        <div className="revenue-flow-figure-header">
+          <h3 id="revenue-flow-diagram-title">{diagramTitle}</h3>
+          {breakdowns.length > 1 && <div className="revenue-flow-period-controls" role="group" aria-label="Revenue breakdown">
+            {breakdowns.map(({ kind }) => <button type="button" key={kind} aria-pressed={breakdown.kind === kind}
+              onClick={() => setView(kind)}>{revenueViews[kind]}</button>)}
+          </div>}
+        </div>
         <FlowDiagram diagram={diagram} symbol={company.symbol} />
         {!breakdown && <p>Segment data is unavailable for this period. The diagram shows consolidated results.</p>}
       </section>
 
       <div className="revenue-flow-detail-grid">
         {flow.allSegments.length > 0 && <section>
-          <h3>Revenue by source</h3>
+          <h3>{revenueViews[breakdown?.kind] || "Revenue by source"}</h3>
           <dl>{flow.allSegments.map(({ label, value }, index) => (
-            <div key={`${label}-${index}`}><dt>{label}</dt><dd>{fmt.amount(value)} <small>{share.format(value / latest.revenue)}</small></dd></div>
+            <div key={`${label}-${index}`}>
+              <dt>{label}<span className={`revenue-flow-share${value < 0 ? " deduction" : ""}`}
+                style={{ "--share": `${Math.min(100, Math.abs(value / latest.revenue) * 100)}%` }} aria-hidden="true" /></dt>
+              <dd>{fmt.amount(value)} <small>{share.format(value / latest.revenue)}</small></dd>
+            </div>
           ))}</dl>
         </section>}
         <section>
@@ -90,11 +121,19 @@ function RevenueFlowResults({ apiUrl, company, data }) {
             </div>
           ))}
         </section>
+        {supplemental.length > 0 && <section>
+          <h3>Other reported figures</h3>
+          <p>Reference figures from the income statement. They are already reflected in the totals where applicable.</p>
+          <dl>{supplemental.map(([key, label]) => <div key={key}><dt>{label}</dt>
+            <dd>{key.startsWith("eps") ? perShare(latest[key], latest.currency) : fmt.amount(latest[key])}</dd>
+          </div>)}</dl>
+        </section>}
       </div>
 
       <p className="revenue-flow-source">
-        FMP income statement{breakdown?.source && " · "}
-        {breakdown?.url ? <a href={breakdown.url} target="_blank" rel="noreferrer">{breakdown.source} filing</a> : breakdown?.source}
+        FMP income statement
+        {breakdown?.source && <> · <FilingSource item={breakdown} /></>}
+        {directCosts?.source && directCosts.url !== breakdown?.url && <> · Direct costs from <FilingSource item={directCosts} /></>}
       </p>
     </>
   );

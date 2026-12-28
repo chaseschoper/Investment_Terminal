@@ -16,6 +16,7 @@ const chunks = (list, size) => Array.from({ length: Math.ceil(list.length / size
   list.slice(index * size, (index + 1) * size));
 const compact = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 2 });
 const numberLabel = (value) => compact.format(value);
+const revenueFlowScale = (diagram) => Math.min(1, (INNER - 24) / diagram.width);
 
 function blocksForPages(blocks) {
   return blocks.flatMap((block) => {
@@ -59,7 +60,7 @@ function blockHeight(block) {
   if (block.type === "stats") return 48 + Math.ceil(block.items.length / 4) * 84;
   if (block.type === "mix") return Math.max(242, 57 + block.items.length * 36);
   if (block.type === "bridge") return 60 + block.rows.length * 45;
-  if (block.type === "revenue-flow") return block.diagram.height + 70;
+  if (block.type === "revenue-flow") return Math.ceil(block.diagram.height * revenueFlowScale(block.diagram)) + 70;
   if (block.type === "calendar") return 105 + Math.max(1, ...block.days.map(({ events }) => events.length)) * 79;
   return 115;
 }
@@ -447,8 +448,10 @@ async function renderPage(data, page, index, total, artwork) {
 }
 
 function drawRevenueFlow(ctx, diagram, y) {
+  const scale = revenueFlowScale(diagram);
   ctx.save();
-  ctx.translate(MARGIN + (INNER - diagram.width) / 2, y + 52);
+  ctx.translate(MARGIN + (INNER - diagram.width * scale) / 2, y + 52);
+  ctx.scale(scale, scale);
   for (const { d, color, opacity } of diagram.paths) {
     ctx.globalAlpha = opacity;
     ctx.fillStyle = color;
@@ -460,7 +463,8 @@ function drawRevenueFlow(ctx, diagram, y) {
     ctx.fillRect(rect.x, rect.y, rect.w, rect.h);
   }
   for (const { text, x, y, color, size, align, maxWidth } of diagram.labels) {
-    drawText(ctx, text, x, y - 4, maxWidth, { size, min: 9, color, align: align === "middle" ? "center" : "left" });
+    drawText(ctx, text, x, y - 4, maxWidth, { size, min: 9, color,
+      align: align === "middle" ? "center" : align === "end" ? "right" : "left" });
   }
   ctx.restore();
 }

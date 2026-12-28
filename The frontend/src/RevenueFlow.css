@@ -8,6 +8,7 @@
 }
 
 .revenue-flow-header,
+.revenue-flow-figure-header,
 .revenue-flow-period,
 .revenue-flow-status {
   display: flex;
@@ -29,7 +30,7 @@
 .revenue-flow-figure p { color: #a8bcd1; font-size: 13px; }
 .revenue-flow-source { margin: 0; }
 .revenue-flow-source a { color: #83c9ff; }
-.revenue-flow-period-controls { display: flex; gap: 6px; }
+.revenue-flow-period-controls { display: flex; flex-wrap: wrap; gap: 6px; }
 .revenue-flow-period-controls button {
   border: 1px solid #314d65;
   border-radius: 7px;
@@ -73,14 +74,15 @@
 .revenue-flow-kpis small { color: #b6cde5; }
 .revenue-flow-figure h3,
 .revenue-flow-detail-grid h3 { margin: 0 0 10px; color: #f1f8ff; font-size: 16px; }
+.revenue-flow-figure-header { margin-bottom: 10px; }
+.revenue-flow-figure-header h3 { margin: 0; }
 .revenue-flow-figure p { margin: 8px 0 0; }
 .revenue-flow-figure { min-width: 0; }
 .revenue-flow-diagram-scroll { overflow-x: auto; }
 .revenue-flow-diagram-scroll svg {
   display: block;
   width: 100%;
-  min-width: 790px;
-  max-height: 410px;
+  height: auto;
   font-family: inherit;
   font-weight: 690;
 }
@@ -98,6 +100,22 @@
   padding: 7px 0;
   border-bottom: 1px solid #203349;
 }
+.revenue-flow-detail-grid p { color: #a8bcd1; font-size: 13px; margin: 0 0 10px; }
+.revenue-flow-step + .revenue-flow-step { margin-top: 8px; }
+.revenue-flow-detail-grid .revenue-flow-subtotal {
+  background: #122d3c;
+  padding-inline: 8px;
+  border-radius: 4px;
+}
+.revenue-flow-detail-grid dt { overflow-wrap: anywhere; }
+.revenue-flow-share {
+  display: block;
+  height: 3px;
+  margin-top: 5px;
+  border-radius: 8px;
+  background: linear-gradient(90deg, #62bbf0 var(--share), #254058 var(--share));
+}
+.revenue-flow-share.deduction { background: linear-gradient(90deg, #fb8196 var(--share), #254058 var(--share)); }
 .revenue-flow-detail-grid dd { margin: 0; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .revenue-flow-detail-grid dd small { color: #a8bcd1; margin-left: 4px; }
 .revenue-flow-subtotal { color: #f3faff; font-weight: 760; }

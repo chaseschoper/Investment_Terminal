@@ -972,14 +972,14 @@ const TREASURY_RATE_TERMS = [
 ];
 
 const STOCK_OVERVIEW_SECTIONS = [
-  { id: "revenue-flow", label: "How It Makes Money" },
   { id: "charts", label: "Fundamental Charts" },
   { id: "metrics", label: "Valuation & Metrics" },
   { id: "estimates", label: "Estimates & Activity" },
   { id: "profile", label: "Profile & Leadership" },
   { id: "peers", label: "Industry Peers" },
   { id: "documents", label: "Company Documents" },
-  { id: "news", label: "Company News" }
+  { id: "news", label: "Company News" },
+  { id: "revenue-flow", label: "How It Makes Money" }
 ];
 
 const renderOverviewGuideIcon = (icon) => {

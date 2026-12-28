@@ -14,7 +14,7 @@ const OpenAI = require("openai");
 const { PDFParse } = require("pdf-parse");
 const crypto = require("crypto");
 const { registerInstitutionalHoldings } = require("./institutionalHoldings");
-const { extractSecRevenueSegments, reconcileRevenueSegments } = require("./revenueFlow");
+const { extractSecFlowDetails, reconcileRevenueSegments, deriveQuarterSegments } = require("./revenueFlow");
 
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
@@ -23591,8 +23591,8 @@ async function buildDerivedQuarterlyFundamentalMetricRows(symbol, limit) {
   });
 }
 
-async function fetchSecRevenueFlowSegments(symbol, statement, cikHint) {
-  const key = [symbol, statement.date, statement.period, statement.currency, statement.revenue].join(":");
+async function fetchSecRevenueFlowDetails(symbol, statement, cikHint, q4Basis) {
+  const key = [symbol, statement.date, statement.period, statement.currency, statement.revenue, statement.costOfRevenue].join(":");
   const cached = secRevenueFlowCache.get(key);
   if (cached?.expiresAt > Date.now()) return cached.request;
   if (activeSecRevenueFlowRequests >= 3) return null;
@@ -23604,18 +23604,47 @@ async function fetchSecRevenueFlowSegments(symbol, statement, cikHint) {
       : await resolveSecCikForTicker(symbol);
     if (!cik) return null;
     const { data } = await axios.get(`https://data.sec.gov/submissions/CIK${cik}.json`, { headers, timeout: 3000 });
-    const forms = statement.period === "FY" ? /^(10-K|20-F|40-F)$/ : /^(10-Q|10-K)$/;
-    const filing = normalizeSecRecentFilings(data?.filings?.recent).find((item) =>
-      forms.test(item.form) && item.reportDate === statement.date &&
+    const filings = normalizeSecRecentFilings(data?.filings?.recent).filter((item) =>
       /^\d{10}-\d{2}-\d{6}$/.test(item.accessionNumber) && /^[\w.-]+\.html?$/i.test(item.primaryDocument || "")
     );
+    const forms = /^(FY|Q4)$/.test(statement.period) ? /^(10-K|20-F|40-F)$/ : /^10-Q$/;
+    const filing = filings.find((item) => forms.test(item.form) && item.reportDate === statement.date);
     if (!filing) return null;
-    const url = secArchivesDocumentUrl(cik, filing.accessionNumber, filing.primaryDocument);
-    const response = await axios.get(url, {
-      headers, timeout: 4500, responseType: "text", maxContentLength: 10 * 1024 * 1024
+    const loadFiling = async (item) => {
+      const url = secArchivesDocumentUrl(cik, item.accessionNumber, item.primaryDocument);
+      const response = await axios.get(url, {
+        headers, timeout: 3500, responseType: "text", maxContentLength: 16 * 1024 * 1024
+      });
+      return { html: response.data, url };
+    };
+    const filingData = await loadFiling(filing);
+    const { breakdowns, directCosts } = extractSecFlowDetails(filingData.html, statement);
+    const source = { source: `SEC ${filing.form}`, url: filingData.url };
+    const result = {
+      breakdowns: breakdowns.map((row) => ({ ...row, ...source })),
+      directCosts: directCosts.length ? { segments: directCosts, ...source } : null
+    };
+    const q3Filing = q4Basis && filings.find((item) => item.form === "10-Q" && item.reportDate === q4Basis.date);
+    if (!q3Filing || (breakdowns.length === 3 && directCosts.length)) return result;
+    const prior = await loadFiling(q3Filing).catch(() => null);
+    if (!prior) return result;
+    const fullYear = extractSecFlowDetails(filingData.html, {
+      ...statement, period: "FY", revenue: statement.revenue + q4Basis.revenue,
+      costOfRevenue: q4Basis.costOfRevenue === null || statement.costOfRevenue === null ? null : statement.costOfRevenue + q4Basis.costOfRevenue
     });
-    const segments = extractSecRevenueSegments(response.data, statement);
-    return segments.length ? { segments, source: `SEC ${filing.form}`, url } : null;
+    const nineMonths = extractSecFlowDetails(prior.html, { ...q4Basis, period: "YTD9", currency: statement.currency });
+    const derived = { source: "SEC FY less nine months", url: filingData.url, priorUrl: prior.url };
+    for (const { kind, segments } of fullYear.breakdowns) {
+      if (result.breakdowns.some((row) => row.kind === kind)) continue;
+      const nine = nineMonths.breakdowns.find((row) => row.kind === kind);
+      const quarter = nine ? deriveQuarterSegments(segments, nine.segments, statement.revenue) : [];
+      if (quarter.length) result.breakdowns.push({ kind, segments: quarter, ...derived });
+    }
+    if (!result.directCosts) {
+      const quarter = deriveQuarterSegments(fullYear.directCosts, nineMonths.directCosts, statement.costOfRevenue);
+      if (quarter.length) result.directCosts = { segments: quarter, ...derived };
+    }
+    return result;
   })().catch((error) => {
     console.log("SEC revenue flow segments skipped:", symbol, error.response?.status || error.code || error.name);
     return null;
@@ -23626,7 +23655,7 @@ async function fetchSecRevenueFlowSegments(symbol, statement, cikHint) {
   const entry = { request, expiresAt: Date.now() + 30 * 1000 };
   secRevenueFlowCache.set(key, entry);
   const result = await request;
-  entry.expiresAt = Date.now() + (result ? 12 * 60 : 15) * 60 * 1000;
+  entry.expiresAt = Date.now() + (result?.breakdowns.length || result?.directCosts ? 12 * 60 : 15) * 60 * 1000;
   return result;
 }
 
@@ -23638,21 +23667,27 @@ app.get("/api/revenue-flow/:ticker", async (req, res) => {
     return res.status(400).json({ error: "Enter a stock ticker." });
   }
 
-  const [statements, productRows] = await Promise.all([
+  const getAnnualSegments = (kind) => period === "annual" ? getFmpFastData(`revenue-${kind}-segmentation:${symbol}`,
+    `https://financialmodelingprep.com/stable/revenue-${kind}-segmentation`, {
+      params: { symbol, period: "annual" }, timeout: 3500, ttlMs: 30 * 60 * 1000, allowEmptyArray: true
+    }) : null;
+  const [statements, productRows, geographicRows] = await Promise.all([
     getFmpFastData(`revenue-flow-statement:${symbol}:${period}`, "https://financialmodelingprep.com/stable/income-statement", {
       params: { symbol, period, limit: period === "quarter" ? 6 : 2 },
       timeout: 4000, ttlMs: 10 * 60 * 1000, allowEmptyArray: true
     }),
-    period === "annual" ? getFmpFastData(`revenue-product-segmentation:${symbol}`,
-      "https://financialmodelingprep.com/stable/revenue-product-segmentation", {
-        params: { symbol, period: "annual" }, timeout: 3500, ttlMs: 30 * 60 * 1000, allowEmptyArray: true
-      }) : null
+    getAnnualSegments("product"),
+    getAnnualSegments("geographic")
   ]);
 
   if (!Array.isArray(statements)) return res.status(503).json({ error: "Income statement data is temporarily unavailable." });
   const metrics = [
     "revenue", "costOfRevenue", "grossProfit", "operatingExpenses", "operatingIncome", "researchAndDevelopmentExpenses",
-    "sellingGeneralAndAdministrativeExpenses", "totalOtherIncomeExpensesNet", "incomeBeforeTax", "incomeTaxExpense", "netIncome"
+    "sellingGeneralAndAdministrativeExpenses", "generalAndAdministrativeExpenses", "sellingAndMarketingExpenses", "otherExpenses",
+    "interestIncome", "interestExpense", "netInterestIncome", "nonOperatingIncomeExcludingInterest", "totalOtherIncomeExpensesNet",
+    "incomeBeforeTax", "incomeTaxExpense", "netIncomeFromContinuingOperations", "netIncomeFromDiscontinuedOperations",
+    "otherAdjustmentsToNetIncome", "netIncome", "netIncomeDeductions", "bottomLineNetIncome",
+    "costAndExpenses", "depreciationAndAmortization", "ebitda", "ebit", "eps", "epsDiluted"
   ];
   const normalize = (row) => ({
     date: row.date,
@@ -23671,17 +23706,49 @@ app.get("/api/revenue-flow/:ticker", async (req, res) => {
   const priorRow = income.slice(1).find((row) => row.period === latest.period &&
     firstFiniteNumber(row.fiscalYear, row.calendarYear) === latest.fiscalYear - 1 &&
     String(row.reportedCurrency || "").toUpperCase() === latest.currency);
-  const productRow = (Array.isArray(productRows) ? productRows : []).find((row) =>
-    row?.symbol === symbol && row.date === latest.date && row.period === latest.period &&
-    String(row.reportedCurrency || row.currency || "").toUpperCase() === latest.currency
-  );
-  const segments = productRow
-    ? reconcileRevenueSegments(Object.entries(extractFmpSegmentData(productRow) || {})
+  const matchedSegments = (rows, kind, source) => {
+    const row = (Array.isArray(rows) ? rows : []).find((row) =>
+      row?.symbol === symbol && row.date === latest.date && row.period === latest.period &&
+      String(row.reportedCurrency || row.currency || "").toUpperCase() === latest.currency
+    );
+    const segments = row ? reconcileRevenueSegments(Object.entries(extractFmpSegmentData(row) || {})
         .map(([label, value]) => ({ label: label.trim(), value: toNumberOrNull(value) })), latest.revenue)
-    : [];
-  const breakdown = segments.length ? { segments, source: "FMP product segments" } :
-    await resolveWithin(fetchSecRevenueFlowSegments(symbol, latest, income[0].cik), 7500, null);
-  return res.json({ ticker, latest, prior: priorRow ? normalize(priorRow) : null, breakdown });
+      : [];
+    return segments.length ? { kind, segments, source } : null;
+  };
+  const earlierQuarters = latest.period === "Q4" ? ["Q1", "Q2", "Q3"].map((quarter) =>
+    income.find((row) => row.period === quarter && firstFiniteNumber(row.fiscalYear, row.calendarYear) === latest.fiscalYear &&
+      String(row.reportedCurrency || "").toUpperCase() === latest.currency)
+  ) : [];
+  const quarterSum = (field) => {
+    const values = earlierQuarters.map((row) => toNumberOrNull(row?.[field]));
+    return values.every(Number.isFinite) ? values.reduce((sum, value) => sum + value, 0) : null;
+  };
+  const q4Basis = earlierQuarters.length && quarterSum("revenue") !== null
+    ? { date: earlierQuarters[2].date, revenue: quarterSum("revenue"), costOfRevenue: quarterSum("costOfRevenue") }
+    : null;
+  const sec = await resolveWithin(fetchSecRevenueFlowDetails(symbol, latest, income[0].cik, q4Basis), 7700, null);
+  const fmp = [
+    matchedSegments(productRows, "product", "FMP product segments"),
+    matchedSegments(geographicRows, "geography", "FMP geographic segments")
+  ].filter(Boolean);
+  const seenBreakdowns = new Set();
+  const breakdowns = ["product", "business", "geography"].flatMap((kind) => {
+    const candidates = [...fmp, ...(sec?.breakdowns || [])].filter((row) => row.kind === kind);
+    const best = candidates.sort((a, b) => {
+      const unallocated = ({ segments }) => segments.find(({ label }) => label === "Unallocated revenue")?.value || 0;
+      return unallocated(a) - unallocated(b) || b.segments.length - a.segments.length;
+    })[0];
+    if (!best) return [];
+    const signature = best.segments.map(({ label, value }) =>
+      `${label.toLowerCase().replace(/\bsegment\b|[^a-z0-9]/g, "")}:${value}`
+    ).sort().join("|");
+    if (seenBreakdowns.has(signature)) return [];
+    seenBreakdowns.add(signature);
+    return [best];
+  });
+  return res.json({ ticker, latest, prior: priorRow ? normalize(priorRow) : null,
+    breakdown: breakdowns[0] || null, breakdowns, directCosts: sec?.directCosts || null });
 });
 
 app.get("/api/financial-statements/:ticker", async (req, res) => {
