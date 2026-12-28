@@ -30,6 +30,7 @@ import InstitutionalHoldings from "./InstitutionalHoldings";
 import StockExtendedQuote from "./StockExtendedQuote";
 import { Technicals, TechnicalPresets } from "./Technicals";
 import { ResearchLab } from "./ResearchLabs";
+import RevenueFlow from "./RevenueFlow";
 import { HomeDcfPreview, HomeRevenuePreview } from "./HomeMarketPreviews";
 import HomeTourPreview from "./HomeTourPreview";
 const formatMoney = (value) => {
@@ -971,6 +972,7 @@ const TREASURY_RATE_TERMS = [
 ];
 
 const STOCK_OVERVIEW_SECTIONS = [
+  { id: "revenue-flow", label: "How It Makes Money" },
   { id: "charts", label: "Fundamental Charts" },
   { id: "metrics", label: "Valuation & Metrics" },
   { id: "estimates", label: "Estimates & Activity" },
@@ -15406,6 +15408,11 @@ return (
 </section>
 
 {/* REVENUE CHART */}
+
+{activeStockOverviewSection === "revenue-flow" && ticker && (
+  <RevenueFlow key={ticker} apiUrl={API_URL}
+    company={loadedStockSymbol === ticker ? stockImageCompany() : { symbol: ticker }} />
+)}
 
 {activeStockOverviewSection === "charts" && (
 <>

@@ -14,6 +14,7 @@ const OpenAI = require("openai");
 const { PDFParse } = require("pdf-parse");
 const crypto = require("crypto");
 const { registerInstitutionalHoldings } = require("./institutionalHoldings");
+const { extractSecRevenueSegments, reconcileRevenueSegments } = require("./revenueFlow");
 
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
@@ -68,6 +69,8 @@ const fmpDataInFlight = new Map();
 const fmpFastDataCache = new Map();
 const fmpFastDataInFlight = new Map();
 const fmpAfterHoursTradeCache = new Map();
+const secRevenueFlowCache = new Map();
+let activeSecRevenueFlowRequests = 0;
 const backendWarmupState = {
   inFlight: null,
   lastStartedAt: 0,
@@ -23587,6 +23590,99 @@ async function buildDerivedQuarterlyFundamentalMetricRows(symbol, limit) {
     };
   });
 }
+
+async function fetchSecRevenueFlowSegments(symbol, statement, cikHint) {
+  const key = [symbol, statement.date, statement.period, statement.currency, statement.revenue].join(":");
+  const cached = secRevenueFlowCache.get(key);
+  if (cached?.expiresAt > Date.now()) return cached.request;
+  if (activeSecRevenueFlowRequests >= 3) return null;
+
+  const headers = { "User-Agent": "InvestmentTerminal/1.0 contact@investmentterminal.app" };
+  const request = (async () => {
+    const cik = /^\d{1,10}$/.test(cikHint) && Number(cikHint) > 0
+      ? String(cikHint).padStart(10, "0")
+      : await resolveSecCikForTicker(symbol);
+    if (!cik) return null;
+    const { data } = await axios.get(`https://data.sec.gov/submissions/CIK${cik}.json`, { headers, timeout: 3000 });
+    const forms = statement.period === "FY" ? /^(10-K|20-F|40-F)$/ : /^(10-Q|10-K)$/;
+    const filing = normalizeSecRecentFilings(data?.filings?.recent).find((item) =>
+      forms.test(item.form) && item.reportDate === statement.date &&
+      /^\d{10}-\d{2}-\d{6}$/.test(item.accessionNumber) && /^[\w.-]+\.html?$/i.test(item.primaryDocument || "")
+    );
+    if (!filing) return null;
+    const url = secArchivesDocumentUrl(cik, filing.accessionNumber, filing.primaryDocument);
+    const response = await axios.get(url, {
+      headers, timeout: 4500, responseType: "text", maxContentLength: 10 * 1024 * 1024
+    });
+    const segments = extractSecRevenueSegments(response.data, statement);
+    return segments.length ? { segments, source: `SEC ${filing.form}`, url } : null;
+  })().catch((error) => {
+    console.log("SEC revenue flow segments skipped:", symbol, error.response?.status || error.code || error.name);
+    return null;
+  }).finally(() => { activeSecRevenueFlowRequests -= 1; });
+
+  activeSecRevenueFlowRequests += 1;
+  if (secRevenueFlowCache.size >= 400) secRevenueFlowCache.delete(secRevenueFlowCache.keys().next().value);
+  const entry = { request, expiresAt: Date.now() + 30 * 1000 };
+  secRevenueFlowCache.set(key, entry);
+  const result = await request;
+  entry.expiresAt = Date.now() + (result ? 12 * 60 : 15) * 60 * 1000;
+  return result;
+}
+
+app.get("/api/revenue-flow/:ticker", async (req, res) => {
+  const ticker = String(req.params.ticker || "").trim().toUpperCase();
+  const symbol = TICKER_ALIASES[ticker] || ticker;
+  const period = req.query.period === "quarter" ? "quarter" : "annual";
+  if (!/^[A-Z0-9][A-Z0-9.-]{0,14}$/.test(symbol) || isBlockedStockOnlySymbol(symbol)) {
+    return res.status(400).json({ error: "Enter a stock ticker." });
+  }
+
+  const [statements, productRows] = await Promise.all([
+    getFmpFastData(`revenue-flow-statement:${symbol}:${period}`, "https://financialmodelingprep.com/stable/income-statement", {
+      params: { symbol, period, limit: period === "quarter" ? 6 : 2 },
+      timeout: 4000, ttlMs: 10 * 60 * 1000, allowEmptyArray: true
+    }),
+    period === "annual" ? getFmpFastData(`revenue-product-segmentation:${symbol}`,
+      "https://financialmodelingprep.com/stable/revenue-product-segmentation", {
+        params: { symbol, period: "annual" }, timeout: 3500, ttlMs: 30 * 60 * 1000, allowEmptyArray: true
+      }) : null
+  ]);
+
+  if (!Array.isArray(statements)) return res.status(503).json({ error: "Income statement data is temporarily unavailable." });
+  const metrics = [
+    "revenue", "costOfRevenue", "grossProfit", "operatingExpenses", "operatingIncome", "researchAndDevelopmentExpenses",
+    "sellingGeneralAndAdministrativeExpenses", "totalOtherIncomeExpensesNet", "incomeBeforeTax", "incomeTaxExpense", "netIncome"
+  ];
+  const normalize = (row) => ({
+    date: row.date,
+    fiscalYear: firstFiniteNumber(row.fiscalYear, row.calendarYear),
+    period: row.period,
+    currency: String(row.reportedCurrency || "").toUpperCase(),
+    ...Object.fromEntries(metrics.map((key) => [key, toNumberOrNull(row[key])]))
+  });
+  const today = new Date().toISOString().slice(0, 10);
+  const income = statements.filter((row) => row?.symbol === symbol && /^\d{4}-\d{2}-\d{2}$/.test(row.date || "") &&
+    row.date <= today && (period === "annual" ? row.period === "FY" : /^Q[1-4]$/.test(row.period)))
+    .sort((a, b) => b.date.localeCompare(a.date));
+  const latest = income[0] ? normalize(income[0]) : null;
+  if (!latest || latest.revenue === null) return res.json({ ticker, latest: null });
+
+  const priorRow = income.slice(1).find((row) => row.period === latest.period &&
+    firstFiniteNumber(row.fiscalYear, row.calendarYear) === latest.fiscalYear - 1 &&
+    String(row.reportedCurrency || "").toUpperCase() === latest.currency);
+  const productRow = (Array.isArray(productRows) ? productRows : []).find((row) =>
+    row?.symbol === symbol && row.date === latest.date && row.period === latest.period &&
+    String(row.reportedCurrency || row.currency || "").toUpperCase() === latest.currency
+  );
+  const segments = productRow
+    ? reconcileRevenueSegments(Object.entries(extractFmpSegmentData(productRow) || {})
+        .map(([label, value]) => ({ label: label.trim(), value: toNumberOrNull(value) })), latest.revenue)
+    : [];
+  const breakdown = segments.length ? { segments, source: "FMP product segments" } :
+    await resolveWithin(fetchSecRevenueFlowSegments(symbol, latest, income[0].cik), 7500, null);
+  return res.json({ ticker, latest, prior: priorRow ? normalize(priorRow) : null, breakdown });
+});
 
 app.get("/api/financial-statements/:ticker", async (req, res) => {
   const symbol = String(req.params.ticker || "").trim().toUpperCase();

@@ -59,6 +59,7 @@ function blockHeight(block) {
   if (block.type === "stats") return 48 + Math.ceil(block.items.length / 4) * 84;
   if (block.type === "mix") return Math.max(242, 57 + block.items.length * 36);
   if (block.type === "bridge") return 60 + block.rows.length * 45;
+  if (block.type === "revenue-flow") return block.diagram.height + 70;
   if (block.type === "calendar") return 105 + Math.max(1, ...block.days.map(({ events }) => events.length)) * 79;
   return 115;
 }
@@ -430,6 +431,7 @@ async function renderPage(data, page, index, total, artwork) {
     else if (block.type === "stats") drawStats(ctx, block, y);
     else if (block.type === "mix") drawMix(ctx, block, y);
     else if (block.type === "bridge") drawBridge(ctx, block, y);
+    else if (block.type === "revenue-flow") drawRevenueFlow(ctx, block.diagram, y);
     else if (block.type === "calendar") drawCalendar(ctx, block, y, artwork.logos);
     else if (block.type === "note") drawWrapped(ctx, block.text, MARGIN + 21, y + 52, INNER - 42);
     y += blockSize + GAP;
@@ -442,6 +444,25 @@ async function renderPage(data, page, index, total, artwork) {
     if (blob) resolve(blob);
     else reject(new Error("The image couldn’t be rendered."));
   }, "image/png"));
+}
+
+function drawRevenueFlow(ctx, diagram, y) {
+  ctx.save();
+  ctx.translate(MARGIN + (INNER - diagram.width) / 2, y + 52);
+  for (const { d, color, opacity } of diagram.paths) {
+    ctx.globalAlpha = opacity;
+    ctx.fillStyle = color;
+    ctx.fill(new Path2D(d));
+  }
+  ctx.globalAlpha = 1;
+  for (const rect of diagram.rects) {
+    ctx.fillStyle = rect.color;
+    ctx.fillRect(rect.x, rect.y, rect.w, rect.h);
+  }
+  for (const { text, x, y, color, size, align, maxWidth } of diagram.labels) {
+    drawText(ctx, text, x, y - 4, maxWidth, { size, min: 9, color, align: align === "middle" ? "center" : "left" });
+  }
+  ctx.restore();
 }
 
 function saveBlob(name, blob) {
