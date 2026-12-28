@@ -7,6 +7,13 @@ const revenueConcepts = new Set([
   "SalesRevenueNet", "Revenues", "SalesRevenueGoodsNet", "SalesRevenueServicesNet"
 ]);
 const costConcepts = new Set(["CostOfRevenue", "CostOfGoodsAndServicesSold", "CostOfGoodsSold", "CostOfServices"]);
+const adjustmentConcepts = {
+  InvestmentIncomeInterest: "interestIncome",
+  InterestExpenseNonoperating: "interestExpense",
+  OtherNonoperatingIncomeExpense: "otherIncome",
+  NetIncomeLossAttributableToNoncontrollingInterest: "noncontrolling",
+  RestructuringCharges: "restructuring"
+};
 const localName = (name = "") => name.split(":").at(-1);
 const isAggregate = (label) => /^(?:total|consolidated)\b|^all segments$/i.test(label);
 const keyOf = (label) => label.toLowerCase().replace(/[^a-z0-9]/g, "");
@@ -64,6 +71,7 @@ function extractSecFlowDetails(html, { date, period, currency, revenue, costOfRe
   if (!date || !currency) return { breakdowns: [], directCosts: [] };
   const $ = cheerio.load(html, { xml: { xmlMode: false } });
   const contexts = new Map();
+  const consolidated = new Set();
   const [minDays, maxDays] = period === "FY" ? [350, 380] : period === "YTD9" ? [257, 287] : [75, 105];
   $("xbrli\\:context").each((_, element) => {
     const context = $(element);
@@ -74,6 +82,7 @@ function extractSecFlowDetails(html, { date, period, currency, revenue, costOfRe
     const dimensions = new Map(context.find("xbrldi\\:explicitmember").toArray().map((node) => [
       localName($(node).attr("dimension")), localName($(node).text().trim())
     ]));
+    if (!dimensions.size) consolidated.add(context.attr("id"));
     const segment = segmentDimension(dimensions);
     if (!segment) return;
     const label = segment.member.replace(/Member$/, "").replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2")
@@ -87,16 +96,29 @@ function extractSecFlowDetails(html, { date, period, currency, revenue, costOfRe
   });
 
   const groups = new Map();
+  const adjustments = new Map();
   $("ix\\:nonfraction").each((_, element) => {
     const fact = $(element);
-    const context = contexts.get(fact.attr("contextref"));
-    const concept = localName(fact.attr("name"));
+    const contextRef = fact.attr("contextref");
+    const context = contexts.get(contextRef);
+    const name = fact.attr("name") || "";
+    const concept = localName(name);
     const type = revenueConcepts.has(concept) ? "revenue" : costConcepts.has(concept) ? "cost" : null;
-    if (!context || !type || !units.has(fact.attr("unitref")) || fact.attr("xsi:nil") === "true") return;
+    const adjustment = name.startsWith("us-gaap:") && consolidated.has(contextRef) && Object.hasOwn(adjustmentConcepts, concept)
+      ? adjustmentConcepts[concept] : null;
+    if (!(context && type || adjustment) || !units.has(fact.attr("unitref")) || fact.attr("xsi:nil") === "true") return;
     const text = fact.text().trim().replace(/[,\s]/g, "");
     const scale = Number(fact.attr("scale") || 0);
     if (!/^\d+(?:\.\d+)?$/.test(text) || !Number.isInteger(scale) || Math.abs(scale) > 12) return;
     const value = Number(text) * 10 ** scale * (fact.attr("sign") === "-" ? -1 : 1);
+    const cell = fact.closest("tr").children("td").first().text().trim().replace(/\(\d+\)$/, "").trim();
+    if (adjustment) {
+      if (!adjustments.has(adjustment)) {
+        const label = adjustment === "otherIncome" && cell.length <= 75 && /interest|income|expense/i.test(cell) ? cell : null;
+        adjustments.set(adjustment, { label, value });
+      } else if (adjustments.get(adjustment)?.value !== value) adjustments.set(adjustment, null);
+      return;
+    }
     // The goods-only and services-only cost concepts can form a single product split.
     const metric = /^(CostOfGoodsSold|CostOfServices)$/.test(concept) ? "SeparateDirectCosts" : concept;
     const key = [type, context.kind, Boolean(context.parent), context.start, metric].join(":");
@@ -104,7 +126,6 @@ function extractSecFlowDetails(html, { date, period, currency, revenue, costOfRe
     const memberKey = [context.parent, context.member].filter(Boolean).join(":");
     const prior = group.values.get(memberKey);
     if (prior && prior.value !== value) group.conflicting = true;
-    const cell = fact.closest("tr").children("td").first().text().trim().replace(/\(\d+\)$/, "").trim();
     const label = cell.length > 2 && cell.length <= 75 && /[a-z]/i.test(cell) &&
       !/^(?:net |total )?(?:revenue|revenues|sales|cost of (?:revenue|sales))$/i.test(cell)
       ? cell : context.label;
@@ -129,7 +150,8 @@ function extractSecFlowDetails(html, { date, period, currency, revenue, costOfRe
       const match = matches.find((row) => row.kind === kind && row.type === "revenue");
       return match ? [{ kind, segments: match.segments }] : [];
     }),
-    directCosts: matches.find(({ kind, type }) => kind === "product" && type === "cost")?.segments || []
+    directCosts: matches.find(({ kind, type }) => kind === "product" && type === "cost")?.segments || [],
+    adjustments: Object.fromEntries([...adjustments].filter(([, fact]) => fact))
   };
 }
 

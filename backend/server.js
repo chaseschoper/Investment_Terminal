@@ -23618,11 +23618,12 @@ async function fetchSecRevenueFlowDetails(symbol, statement, cikHint, q4Basis) {
       return { html: response.data, url };
     };
     const filingData = await loadFiling(filing);
-    const { breakdowns, directCosts } = extractSecFlowDetails(filingData.html, statement);
+    const { breakdowns, directCosts, adjustments } = extractSecFlowDetails(filingData.html, statement);
     const source = { source: `SEC ${filing.form}`, url: filingData.url };
     const result = {
       breakdowns: breakdowns.map((row) => ({ ...row, ...source })),
-      directCosts: directCosts.length ? { segments: directCosts, ...source } : null
+      directCosts: directCosts.length ? { segments: directCosts, ...source } : null,
+      adjustments: adjustments && Object.keys(adjustments).length ? { ...adjustments, ...source } : null
     };
     const q3Filing = q4Basis && filings.find((item) => item.form === "10-Q" && item.reportDate === q4Basis.date);
     if (!q3Filing || (breakdowns.length === 3 && directCosts.length)) return result;
@@ -23655,7 +23656,7 @@ async function fetchSecRevenueFlowDetails(symbol, statement, cikHint, q4Basis) {
   const entry = { request, expiresAt: Date.now() + 30 * 1000 };
   secRevenueFlowCache.set(key, entry);
   const result = await request;
-  entry.expiresAt = Date.now() + (result?.breakdowns.length || result?.directCosts ? 12 * 60 : 15) * 60 * 1000;
+  entry.expiresAt = Date.now() + (result?.breakdowns.length || result?.directCosts || result?.adjustments ? 12 * 60 : 15) * 60 * 1000;
   return result;
 }
 
@@ -23748,7 +23749,7 @@ app.get("/api/revenue-flow/:ticker", async (req, res) => {
     return [best];
   });
   return res.json({ ticker, latest, prior: priorRow ? normalize(priorRow) : null,
-    breakdown: breakdowns[0] || null, breakdowns, directCosts: sec?.directCosts || null });
+    breakdown: breakdowns[0] || null, breakdowns, directCosts: sec?.directCosts || null, filingAdjustments: sec?.adjustments || null });
 });
 
 app.get("/api/financial-statements/:ticker", async (req, res) => {

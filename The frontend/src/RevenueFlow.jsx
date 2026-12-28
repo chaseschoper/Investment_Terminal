@@ -22,7 +22,7 @@ function FlowDiagram({ diagram, symbol }) {
   return (
     <div className="revenue-flow-diagram-scroll" tabIndex={0} role="region" aria-label="Scrollable income statement diagram">
       <svg viewBox={`0 0 ${diagram.width} ${diagram.height}`} style={{ minWidth: Math.round(diagram.width * .76) }} role="img"
-        aria-label={`${symbol} ${diagram.signed ? "income statement with signed values" : "revenue-to-net-income flow"}`}>
+        aria-label={`${symbol} ${diagram.signed ? "income statement waterfall" : "revenue-to-net-income flow"}`}>
         {diagram.paths.map(({ d, color, opacity }, index) => <path key={index} d={d} fill={color} fillOpacity={opacity} />)}
         {diagram.rects.map(({ x, y, w, h, color }, index) => (
           <rect key={index} x={x} y={y} width={w} height={h} rx={2} fill={color} />
@@ -44,11 +44,11 @@ function FilingSource({ item }) {
 }
 
 function RevenueFlowResults({ apiUrl, company, data }) {
-  const { latest, prior, directCosts } = data;
+  const { latest, prior, directCosts, filingAdjustments } = data;
   const [view, setView] = useState("");
   const breakdowns = data.breakdowns ?? (data.breakdown ? [data.breakdown] : []);
   const breakdown = breakdowns.find((row) => row.kind === view) || breakdowns[0];
-  const flow = buildRevenueFlow(latest, breakdown, directCosts);
+  const flow = buildRevenueFlow(latest, breakdown, directCosts, filingAdjustments);
   const fmt = revenueFlowFormatters(latest.currency);
   const diagram = layoutRevenueFlow(flow, fmt.amount, fmt.signed);
   const periodLabel = latest.period === "FY"
@@ -56,7 +56,7 @@ function RevenueFlowResults({ apiUrl, company, data }) {
     : `${latest.period} FY ${latest.fiscalYear || latest.date.slice(0, 4)}`;
   const metrics = summaryMetrics.filter(([key]) => Number.isFinite(latest[key]));
   const supplemental = supplementalMetrics.filter(([key]) => Number.isFinite(latest[key]) && latest[key] !== 0);
-  const diagramTitle = diagram.signed ? "Signed income statement" : "Revenue to net income";
+  const diagramTitle = flow.stages.at(-1)?.value < 0 ? "Revenue to net loss" : "Revenue to net income";
   const exportImage = () => ({
     title: "How It Makes Money",
     subtitle: [company.name || company.symbol, periodLabel, revenueViews[breakdown?.kind], latest.currency].filter(Boolean).join(" · "),
@@ -66,7 +66,7 @@ function RevenueFlowResults({ apiUrl, company, data }) {
       { type: "stats", title: "Reported results", items: metrics.map(([key, label]) => [label, fmt.amount(latest[key])]) },
       { type: "revenue-flow", title: diagramTitle, diagram }
     ],
-    footer: [...new Set(["FMP income statement", breakdown?.source, directCosts?.source].filter(Boolean))].join(" · ")
+    footer: [...new Set(["FMP income statement", breakdown?.source, directCosts?.source, filingAdjustments?.source].filter(Boolean))].join(" · ")
   });
 
   return (
@@ -94,6 +94,7 @@ function RevenueFlowResults({ apiUrl, company, data }) {
           </div>}
         </div>
         <FlowDiagram diagram={diagram} symbol={company.symbol} />
+        {diagram.signed && <p>The floating bars show the change between subtotals. A subtotal below the zero line is a loss.</p>}
         {!breakdown && <p>Segment data is unavailable for this period. The diagram shows consolidated results.</p>}
       </section>
 
@@ -134,6 +135,8 @@ function RevenueFlowResults({ apiUrl, company, data }) {
         FMP income statement
         {breakdown?.source && <> · <FilingSource item={breakdown} /></>}
         {directCosts?.source && directCosts.url !== breakdown?.url && <> · Direct costs from <FilingSource item={directCosts} /></>}
+        {filingAdjustments?.source && filingAdjustments.url !== breakdown?.url && filingAdjustments.url !== directCosts?.url &&
+          <> · Filing details from <FilingSource item={filingAdjustments} /></>}
       </p>
     </>
   );
