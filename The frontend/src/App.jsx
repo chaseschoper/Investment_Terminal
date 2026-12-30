@@ -15211,7 +15211,7 @@ return (
     <>
 
 <section className="etf-page stock-overview-page-shell" id="overview" aria-labelledby="stock-overview-title">
-  <div className="etf-heading-row">
+  <div className="etf-heading-row stock-overview-heading">
     <div>
       <span className="home-feature-label">Company Research</span>
       <h2 id="stock-overview-title">Stock Overview</h2>

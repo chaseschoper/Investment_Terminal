@@ -13806,3 +13806,34 @@ body {
     padding-left: 4px;
   }
 }
+
+.stock-overview-heading .stock-overview-search {
+  flex-direction: row;
+  gap: 8px;
+  min-width: 0;
+}
+
+.stock-overview-search input {
+  display: block;
+  width: 100%;
+}
+
+.stock-overview-search > button {
+  flex: 0 0 auto;
+}
+
+@media (min-width: 1101px) {
+  .stock-overview-page-shell .stock-quick-picks {
+    display: grid;
+    grid-template-columns: repeat(8, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .stock-overview-page-shell .stock-quick-picks button {
+    min-width: 0;
+  }
+
+  .stock-overview-heading .stock-overview-search {
+    flex: 0 0 calc((100% - 30px) / 4);
+  }
+}

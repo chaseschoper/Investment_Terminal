@@ -21,7 +21,7 @@ const perShare = (value, currency) => new Intl.NumberFormat("en-US", {
 function FlowDiagram({ diagram, symbol }) {
   return (
     <div className="revenue-flow-diagram-scroll" tabIndex={0} role="region" aria-label="Scrollable income statement diagram">
-      <svg viewBox={`0 0 ${diagram.width} ${diagram.height}`} style={{ minWidth: Math.round(diagram.width * .76) }} role="img"
+      <svg viewBox={`0 ${diagram.viewTop} ${diagram.width} ${diagram.height}`} style={{ minWidth: Math.round(diagram.width * .76) }} role="img"
         aria-label={`${symbol} ${diagram.signed ? "income statement flow with losses" : "revenue-to-net-income flow"}`}>
         {diagram.paths.map(({ d, color, opacity }, index) => <path key={index} d={d} fill={color} fillOpacity={opacity} />)}
         {diagram.rects.map(({ x, y, w, h, color }, index) => (

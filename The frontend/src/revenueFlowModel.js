@@ -181,7 +181,7 @@ export function layoutRevenueFlow({ stages, bridges, segments }, format, signedF
   const max = Math.max(1, segmentMagnitude, ...stages.map(({ value }) => Math.abs(value)));
   const zero = 276;
   const unit = (signed ? 112 : 121) / max;
-  const top = signed ? zero - Math.max(0, stages[0]?.value || 0) * unit : 162;
+  const top = 162;
   const branchBottom = signed ? 432 : 338;
   const detailY = branchBottom + 38;
   const label = (text, x, y, { color = "#f1f7fd", size = 14, align = "start", maxWidth = 165 } = {}) =>
@@ -197,16 +197,20 @@ export function layoutRevenueFlow({ stages, bridges, segments }, format, signedF
   if (segments.length) {
     let added = 0;
     let deducted = 0;
-    let rowTop = 26;
     const segmentTotal = sum(segments);
     const revenue = Math.max(0, stages[0]?.value || 0);
     const segmentScale = revenue > 0 && segmentTotal > 0 ? revenue / segmentTotal : 1;
-    segments.forEach(({ label: name, value }, index) => {
+    const segmentRows = segments.map(({ label: name, value }) => {
       const amount = Math.abs(value) * segmentScale;
       const thickness = Math.max(3, amount * unit);
-      const color = value < 0 ? RED : SEGMENT_COLORS[index % SEGMENT_COLORS.length];
       const lines = wrapFlowLabel(name, 26);
       const rowHeight = Math.max(48, lines.length * 16 + 28, thickness + 12);
+      return { value, amount, thickness, lines, rowHeight };
+    });
+    const segmentHeight = segmentRows.reduce((total, row) => total + row.rowHeight, 0);
+    let rowTop = Math.max(26, top + (revenue * unit - segmentHeight) / 2);
+    segmentRows.forEach(({ value, amount, thickness, lines, rowHeight }, index) => {
+      const color = value < 0 ? RED : SEGMENT_COLORS[index % SEGMENT_COLORS.length];
       const y = rowTop + rowHeight / 2;
       const textTop = y - (lines.length - 1) * 8 - 4;
       const sourceY = y - amount * unit / 2;
@@ -233,14 +237,16 @@ export function layoutRevenueFlow({ stages, bridges, segments }, format, signedF
   stages.forEach(({ label: name, value, key }, index) => {
     const x = left + spacing * index;
     const color = value < 0 ? RED : key === "revenue" ? BLUE : GREEN;
-    const y = signed ? zero - Math.max(0, value) * unit : top;
+    const y = value < 0 ? zero : top;
     rect(x, y, 8, Math.max(2, Math.abs(value) * unit), color);
     wrapFlowLabel(name, 24).forEach((text, i, lines) =>
-      label(text, x + 3, 111 - (lines.length - 1 - i) * 15, { align: "middle", size: 13 }));
-    label(format(value), x + 3, 137, { align: "middle", color, size: 18 });
+      label(text, x + 4, 111 - (lines.length - 1 - i) * 15, { align: "middle", size: 13 }));
+    label(format(value), x + 4, 137, { align: "middle", color, size: 18 });
   });
 
   let detailBottom = detailY;
+  const bridgeHeadings = bridges.map(({ from, to }) => wrapFlowLabel(`${from.label} to ${to.label}`, 28));
+  const headingHeight = Math.max(1, ...bridgeHeadings.map((heading) => heading.length)) * 14;
   bridges.forEach(({ from, to, change, adjustments }, index) => {
     const x = left + spacing * index;
     const middle = x + spacing / 2;
@@ -257,7 +263,7 @@ export function layoutRevenueFlow({ stages, bridges, segments }, format, signedF
       const carriedProfit = Math.min(fromProfit, toProfit);
       const carriedLoss = Math.min(fromLoss, toLoss);
       const lossY = zero + carriedLoss * unit;
-      band(x + 8, zero - fromProfit * unit, next, zero - toProfit * unit, carriedProfit, index === 0 ? BLUE : GREEN, .43);
+      band(x + 8, top, next, top, carriedProfit, index === 0 ? BLUE : GREEN, .43);
       band(x + 8, zero, next, zero, carriedLoss, RED, .49);
       anchorY = lossY;
 
@@ -267,12 +273,12 @@ export function layoutRevenueFlow({ stages, bridges, segments }, format, signedF
         // Crossing zero uses two ribbons on the same adjustment node. Their amounts add up to the change.
         if (change < 0) {
           const spentProfit = fromProfit - carriedProfit;
-          band(x + 8, zero - spentProfit * unit, branch, branchY, spentProfit, RED, .52);
+          band(x + 8, top + carriedProfit * unit, branch, branchY, spentProfit, RED, .52);
           band(branch + 5, branchY + spentProfit * unit, next, lossY, toLoss - carriedLoss, RED, .52);
         } else {
           const recoveredLoss = fromLoss - carriedLoss;
           band(x + 8, lossY, branch, branchY, recoveredLoss, GREEN, .56);
-          band(branch + 5, branchY + recoveredLoss * unit, next, zero - (toProfit - carriedProfit) * unit, toProfit - carriedProfit, GREEN, .56);
+          band(branch + 5, branchY + recoveredLoss * unit, next, top + carriedProfit * unit, toProfit - carriedProfit, GREEN, .56);
         }
         rect(branch, branchY, 5, Math.max(2, Math.abs(change) * unit), tone);
         anchorY = branchBottom;
@@ -300,11 +306,9 @@ export function layoutRevenueFlow({ stages, bridges, segments }, format, signedF
     if (anchorX !== middle) rect(Math.min(middle, anchorX), elbow, Math.abs(middle - anchorX), 1, guide);
     rect(middle, elbow, 1, 8, guide);
 
-    let y = detailY;
-    for (const text of wrapFlowLabel(`${from.label} to ${to.label}`, 28)) {
-      label(text, middle, y, { align: "middle", size: 11, color: MUTED, maxWidth: spacing - 16 });
-      y += 14;
-    }
+    bridgeHeadings[index].forEach((text, line) =>
+      label(text, middle, detailY + line * 14, { align: "middle", size: 11, color: MUTED, maxWidth: spacing - 16 }));
+    let y = detailY + headingHeight;
     label(`Net change ${signedFormat(change)}`, middle, y + 4, { color: tone, align: "middle", size: 13 });
     y += 27;
     const inset = spacing / 2 - 9;
@@ -317,6 +321,8 @@ export function layoutRevenueFlow({ stages, bridges, segments }, format, signedF
     }
     detailBottom = Math.max(detailBottom, y);
   });
-  const height = Math.max(403, segmentBottom + 23, detailBottom + 15);
-  return { width, height, paths, rects, labels, signed };
+  const firstContentY = Math.min(...rects.map(({ y }) => y), ...labels.map(({ y, size }) => y - size));
+  const viewTop = Number.isFinite(firstContentY) ? Math.max(0, firstContentY - 24) : 0;
+  const height = Math.max(403, segmentBottom + 23, detailBottom + 15) - viewTop;
+  return { width, height, viewTop, paths, rects, labels, signed };
 }

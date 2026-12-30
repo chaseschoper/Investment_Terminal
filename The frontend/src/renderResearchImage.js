@@ -100,6 +100,31 @@ async function loadImage(url) {
   }
 }
 
+async function loadCompanyArtwork(url) {
+  const image = await loadImage(url);
+  if (!image) return null;
+
+  const sample = document.createElement("canvas");
+  sample.width = 40;
+  sample.height = 40;
+  const ctx = sample.getContext("2d");
+  if (!ctx) return { image, background: "#eef4fa" };
+  const scale = Math.min(sample.width / image.naturalWidth, sample.height / image.naturalHeight);
+  const width = image.naturalWidth * scale;
+  const height = image.naturalHeight * scale;
+  ctx.drawImage(image, (sample.width - width) / 2, (sample.height - height) / 2, width, height);
+  const { data } = ctx.getImageData(0, 0, sample.width, sample.height);
+  let visible = 0;
+  let brightness = 0;
+  for (let i = 0; i < data.length; i += 4) {
+    const alpha = data[i + 3] / 255;
+    visible += alpha;
+    brightness += alpha * (.2126 * data[i] + .7152 * data[i + 1] + .0722 * data[i + 2]);
+  }
+  if (visible < 2) return null;
+  return { image, background: brightness / visible >= 155 ? "#0c1723" : "#eef4fa" };
+}
+
 async function loadLogos(apiUrl, companies, blocks, brandSrc) {
   const base = String(apiUrl || "").replace(/\/$/, "").replace(/\/api$/, "");
   const symbols = new Map();
@@ -118,11 +143,16 @@ async function loadLogos(apiUrl, companies, blocks, brandSrc) {
   for (const group of chunks([...symbols], 10)) {
     await Promise.all(group.map(async ([symbol, provider]) => {
       const endpoint = `${base}/api/company-logo/${encodeURIComponent(symbol)}`;
-      const image = await loadImage(endpoint) || (provider && provider !== endpoint ? await loadImage(provider) : null);
-      if (image) logos.set(symbol, image);
+      const providerUrl = provider && provider !== endpoint ? provider : null;
+      const artwork = await loadCompanyArtwork(endpoint)
+        || await loadCompanyArtwork(providerUrl)
+        || (providerUrl?.startsWith("https://") && !providerUrl.startsWith(`${base}/api/`)
+          ? await loadCompanyArtwork(`${base}/api/image-proxy?url=${encodeURIComponent(providerUrl)}`)
+          : null);
+      if (artwork) logos.set(symbol, artwork);
     }));
   }
-  return { brand: await promise, logos };
+  return { brand: { image: await promise }, logos };
 }
 
 function drawText(ctx, value, x, y, width, { size = 20, min = 14, color = WHITE, align = "left", weight = 600 } = {}) {
@@ -161,8 +191,9 @@ function box(ctx, x, y, width, height, radius, color, stroke) {
   if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = 1; ctx.stroke(); }
 }
 
-function imageTile(ctx, image, label, x, y, size, brand = false) {
-  box(ctx, x, y, size, size, 9, brand ? "#080e15" : "#eef4fa", brand ? GRID : null);
+function imageTile(ctx, artwork, label, x, y, size, brand = false) {
+  const { image, background = "#eef4fa" } = artwork || {};
+  box(ctx, x, y, size, size, 9, brand ? "#080e15" : background, brand || background === "#0c1723" ? GRID : null);
   if (!image) {
     drawText(ctx, label, x + size / 2, y + size / 2, size - 6, {
       size: 16, min: 10, weight: 850, align: "center", color: brand ? TEAL : "#111b29"
@@ -452,6 +483,7 @@ function drawRevenueFlow(ctx, diagram, y) {
   ctx.save();
   ctx.translate(MARGIN + (INNER - diagram.width * scale) / 2, y + 52);
   ctx.scale(scale, scale);
+  ctx.translate(0, -diagram.viewTop);
   for (const { d, color, opacity } of diagram.paths) {
     ctx.globalAlpha = opacity;
     ctx.fillStyle = color;
