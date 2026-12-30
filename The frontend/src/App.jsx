@@ -5148,6 +5148,15 @@ const handleSignOut = () => {
   setShowAuth(false);
 };
 
+const closeAuthPage = () => {
+  setShowAuth(false);
+  setAuthPrompt("");
+  setAuthMessage("");
+  setPassword("");
+  setResetPassword("");
+  setPasswordResetToken("");
+};
+
 const requireAuth = (message = "Log in or sign up to save this.") => {
   if (user) return true;
   setAuthPrompt(message);
@@ -12694,6 +12703,15 @@ const openPage = (page) => {
   window.scrollTo({ top: 0, behavior: "smooth" });
 };
 
+const openEarningsCalendarDate = (weekStart, date) => {
+  calendarDateSelectionRef.current = { key: `earnings:${weekStart}`, userSelected: true };
+  setCalendarMode("earnings");
+  setEarningsWeekStart(weekStart);
+  setSelectedEarningsDate(date);
+  setSelectedCalendarEvent(null);
+  openPage("earnings-calendar");
+};
+
 const activeHolidayDecoration = HOLIDAY_PAGE_DECORATIONS[activePage]
   || HOLIDAY_PAGE_DECORATIONS.home;
 
@@ -12875,14 +12893,7 @@ return (
           }} />
 
           <HomeCalendarPreview apiUrl={API_URL} weekStart={homeCalendarWeek} today={marketToday}
-            getLogo={getDefaultCompanyLogoUrl} onOpen={(weekStart, date) => {
-              calendarDateSelectionRef.current = { key: `earnings:${weekStart}`, userSelected: true };
-              setCalendarMode("earnings");
-              setEarningsWeekStart(weekStart);
-              setSelectedEarningsDate(date);
-              setSelectedCalendarEvent(null);
-              openPage("earnings-calendar");
-            }} />
+            getLogo={getDefaultCompanyLogoUrl} onOpen={openEarningsCalendarDate} />
 
           <HomeIncomePreview apiUrl={API_URL} logo={getDefaultCompanyLogoUrl("AAPL")} onOpen={(period) => {
             setFinancialStatementInput("AAPL");
@@ -18376,13 +18387,14 @@ return (
   <AuthPage apiUrl={API_URL} brand={MRKTRALLY_LOGO_SRC} getLogo={getDefaultCompanyLogoUrl}
     title={isRecoveringPassword ? "Reset your password" : isLogin ? "Sign in to MrktRally" : "Create your account"}
     backLabel={activePage === "home" ? "Back to home" : "Back to research"}
-    onBack={() => {
-      setShowAuth(false);
-      setAuthPrompt("");
-      setAuthMessage("");
-      setPassword("");
-      setResetPassword("");
-      setPasswordResetToken("");
+    onBack={closeAuthPage}
+    calendar={{
+      weekStart: homeCalendarWeek,
+      today: marketToday,
+      onOpen: (weekStart, date) => {
+        closeAuthPage();
+        openEarningsCalendarDate(weekStart, date);
+      }
     }}>
     {authPrompt && <p className="auth-required-message">{authPrompt}</p>}
     {authMessage && <p className="auth-required-message" role="status">{authMessage}</p>}

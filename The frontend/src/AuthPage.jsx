@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { HomeDcfPreview, HomeIncomePreview, HomeRevenuePreview, RevenueMixPreview } from "./HomeMarketPreviews";
+import { HomeCalendarPreview, HomeDcfPreview, HomeIncomePreview, HomeRevenuePreview, RevenueMixPreview } from "./HomeMarketPreviews";
 import "./AuthPage.css";
 
 export function AuthPasswordField({ label, value, onChange, autoComplete }) {
@@ -16,7 +16,7 @@ export function AuthPasswordField({ label, value, onChange, autoComplete }) {
   );
 }
 
-export default function AuthPage({ apiUrl, brand, getLogo, title, backLabel, onBack, children }) {
+export default function AuthPage({ apiUrl, brand, getLogo, title, backLabel, onBack, calendar, children }) {
   const heading = useRef(null);
   useLayoutEffect(() => {
     window.scrollTo({ top: 0, behavior: "instant" });
@@ -45,6 +45,8 @@ export default function AuthPage({ apiUrl, brand, getLogo, title, backLabel, onB
           <HomeDcfPreview apiUrl={apiUrl} logo={getLogo("NVDA")} allowScenario />
           <HomeIncomePreview apiUrl={apiUrl} logo={getLogo("AAPL")} />
           <RevenueMixPreview apiUrl={apiUrl} logo={getLogo("AMZN")} />
+          <HomeCalendarPreview apiUrl={apiUrl} getLogo={getLogo}
+            weekStart={calendar.weekStart} today={calendar.today} onOpen={calendar.onOpen} />
         </div>
       </section>
     </main>

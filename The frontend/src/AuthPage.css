@@ -247,8 +247,27 @@
 .auth-preview-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-areas:
+    "revenue dcf"
+    "income mix"
+    "calendar mix";
+  grid-template-rows: auto auto 1fr;
   align-items: start;
   gap: 14px;
+}
+
+.auth-preview-grid > .hero-preview-revenue { grid-area: revenue; }
+.auth-preview-grid > .hero-preview-dcf { grid-area: dcf; }
+.auth-preview-grid > .hero-preview-financials { grid-area: income; }
+
+.auth-preview-grid > .auth-mix-preview {
+  grid-area: mix;
+  align-self: stretch;
+}
+
+.auth-preview-grid > .hero-preview-calendar {
+  grid-area: calendar;
+  align-self: end;
 }
 
 /* These previews share the home page controls and use a static layout here. */
@@ -378,6 +397,8 @@
 @media (max-width: 640px) {
   .auth-preview-grid {
     grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "revenue" "dcf" "income" "mix" "calendar";
+    grid-template-rows: none;
   }
 
   .auth-preview-grid .hero-preview-controls button,
