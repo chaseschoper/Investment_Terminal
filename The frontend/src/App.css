@@ -8149,6 +8149,7 @@ body {
   min-height: 46px;
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
   padding: 6px 20px;
   border-bottom: 1px solid rgba(31, 41, 55, 0.9);
@@ -13702,7 +13703,7 @@ body {
 
 .home-search-results button {
   display: grid;
-  grid-template-columns: minmax(66px, auto) minmax(0, 1fr) auto;
+  grid-template-columns: 34px minmax(66px, auto) minmax(0, 1fr) auto;
   align-items: center;
   gap: 8px;
   width: 100%;
@@ -13713,6 +13714,10 @@ body {
   color: #ecf5ff;
   text-align: left;
   cursor: pointer;
+}
+
+.home-search-results .stock-search-logo-shell:not(.has-logo) img {
+  opacity: 0;
 }
 
 .home-search-results button:hover,
@@ -13776,6 +13781,19 @@ body {
 
   .home-search-field button {
     padding-inline: 8px;
+  }
+}
+
+@media (max-width: 370px) {
+  .section-tabs > button,
+  .nav-group > button {
+    padding-inline: 4px;
+  }
+
+  .nav-chevron {
+    width: 6px;
+    height: 6px;
+    margin-left: 3px;
   }
 }
 

@@ -20,7 +20,7 @@ function rankResult(item, query) {
   return 3;
 }
 
-export default function HomeMarketSearch({ apiUrl, onSelect }) {
+export default function HomeMarketSearch({ apiUrl, renderLogo, onSelect }) {
   const listId = useId();
   const [input, setInput] = useState("");
   const [isOpen, setIsOpen] = useState(false);
@@ -120,6 +120,7 @@ export default function HomeMarketSearch({ apiUrl, onSelect }) {
             <button type="button" role="option" tabIndex={-1} key={`${item.type}-${item.symbol}`}
               id={`${listId}-${index}`} aria-selected={index === activeIndex}
               onMouseDown={(event) => event.preventDefault()} onClick={() => onSelect(item)}>
+              {renderLogo(item)}
               <strong>{item.symbol}</strong>
               <span className="home-search-name">{item.name}</span>
               <span className="home-search-type">{assetLabels[item.type]}</span>

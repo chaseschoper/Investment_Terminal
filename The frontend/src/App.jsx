@@ -11998,6 +11998,45 @@ const getMarketLogoUrl = (symbol, marketType) => {
   return "";
 };
 
+const renderHomeSearchLogo = ({ symbol, type, logo }) => {
+  if (type === "forex") {
+    const pair = symbol.replace(/[^a-z]/gi, "");
+    return (
+      <span className="stock-search-logo-shell forex-search-logo-shell" aria-hidden="true">
+        {renderMarketLogoMark(pair, "forex")}
+      </span>
+    );
+  }
+
+  const isCrypto = type === "crypto";
+  const logoUrl = isCrypto
+    ? getCryptoLogoCandidates(symbol, logo)[0]
+    : getDisplayCompanyLogoUrl(symbol, logo);
+
+  return (
+    <span className="stock-search-logo-shell" aria-hidden="true">
+      {renderMarketLogoMark(symbol, isCrypto ? "crypto" : "stock")}
+      {logoUrl && (
+        <img
+          src={logoUrl}
+          data-provider-logo={logo || ""}
+          alt=""
+          loading="lazy"
+          crossOrigin="anonymous"
+          onLoad={(event) => {
+            event.currentTarget.parentElement?.classList.add("has-logo");
+            if (!isCrypto) handleCompanyLogoLoad(event);
+          }}
+          onError={(event) => {
+            const handleError = isCrypto ? handleCryptoLogoError : handleCompanyLogoError;
+            handleError(event, symbol);
+          }}
+        />
+      )}
+    </span>
+  );
+};
+
 const formatWatchlistMarketPrice = (symbol, marketType) => {
   const value = portfolioPrices[String(symbol || "").trim().toUpperCase()];
   if (!isNumber(value)) return "--";
@@ -12885,7 +12924,7 @@ return (
           </h1>
           <p>Charts, company financials, estimates, calendars, filings, market news, and portfolio tools in one focused research terminal.</p>
           <div className="welcome-actions">
-            <HomeMarketSearch apiUrl={API_URL} onSelect={(item) => {
+            <HomeMarketSearch apiUrl={API_URL} renderLogo={renderHomeSearchLogo} onSelect={(item) => {
               if (item.type === "etf" || item.type === "fund") {
                 searchEtfSymbol(item.symbol);
                 openPage("etfs");
