@@ -292,3 +292,87 @@ export function RevenueMixPreview({ apiUrl, logo }) {
     </article>
   );
 }
+
+const calendarWeekday = new Intl.DateTimeFormat("en-US", { weekday: "short", timeZone: "UTC" });
+const calendarDate = new Intl.DateTimeFormat("en-US", {
+  weekday: "long", month: "short", day: "numeric", timeZone: "UTC"
+});
+const calendarCap = new Intl.NumberFormat("en-US", {
+  style: "currency", currency: "USD", notation: "compact", maximumFractionDigits: 1
+});
+
+function largestEarningsCompanies(events) {
+  const companies = new Map();
+  for (const event of events) {
+    if (!event.symbol || !Number.isFinite(event.marketCap) || event.marketCap <= 0) continue;
+    const name = (event.company || event.symbol).trim();
+    // Prefer the main listing when the provider labels another symbol as a share class or depositary receipt.
+    const issuer = name.replace(/\s+(?:(?:deposit[ao]ry|american depositary)\b.*|(?:class|series)\s+[a-z0-9-]+(?:\s+(?:common stock|shares?))?)$/i, "");
+    const qualified = issuer !== name;
+    const key = issuer.toLowerCase().replace(/[^a-z0-9]+/g, "") || event.symbol;
+    const previous = companies.get(key);
+    if (!previous || (previous.qualified && !qualified) ||
+        (previous.qualified === qualified && event.marketCap > previous.event.marketCap)) {
+      companies.set(key, { event, qualified });
+    }
+  }
+  return [...companies.values()].map(({ event }) => event)
+    .sort((a, b) => b.marketCap - a.marketCap || a.symbol.localeCompare(b.symbol))
+    .slice(0, 5);
+}
+
+export function HomeCalendarPreview({ apiUrl, weekStart, today, getLogo, onOpen }) {
+  const [selectedDate, setSelectedDate] = useState("");
+  const firstDay = Date.parse(`${weekStart}T00:00:00Z`);
+  const dates = Array.from({ length: 5 }, (_, index) =>
+    new Date(firstDay + index * 86_400_000).toISOString().slice(0, 10));
+  const date = dates.includes(selectedDate) ? selectedDate : dates.includes(today) ? today : dates[0];
+  const path = `/api/calendar-events?type=earnings&start=${encodeURIComponent(weekStart)}`;
+  const result = usePreviewData(apiUrl, path, 300_000, 11_000);
+  const events = result?.data?.days?.find((day) => day.date === date)?.events || [];
+  const biggest = largestEarningsCompanies(events);
+
+  return (
+    <article className="hero-preview-card hero-preview-calendar hero-preview-interactive">
+      <button type="button" className="hero-preview-heading hero-preview-open" onClick={() => onOpen(weekStart, date)}
+        aria-label="Open earnings calendar">
+        <span><small>Market calendar</small><strong>Earnings by day</strong></span>
+        <span className="hero-preview-arrow" aria-hidden="true"><span className="external-arrow" /></span>
+      </button>
+      <div className="hero-calendar-preview" role="group" aria-label="Earnings dates">
+        {dates.map((day) => {
+          const timestamp = new Date(`${day}T00:00:00Z`);
+          return (
+            <button type="button" key={day} aria-pressed={day === date} aria-label={calendarDate.format(timestamp)}
+              onClick={() => setSelectedDate(day)}>
+              <span>{calendarWeekday.format(timestamp)}</span>
+              <strong>{timestamp.getUTCDate()}</strong>
+            </button>
+          );
+        })}
+      </div>
+      <div className="hero-calendar-results" aria-live="polite">
+        <small className="hero-preview-period">Largest by market cap</small>
+        {biggest.length ? (
+          <ol className="hero-calendar-companies">
+            {biggest.map(({ symbol, company, marketCap }) => (
+              <li key={symbol} title={`${company || symbol} · ${calendarCap.format(marketCap)} market cap`}>
+                <span className="hero-company-logo" aria-hidden="true">
+                  <span>{symbol.slice(0, 4)}</span>
+                  <img src={getLogo(symbol)} alt="" onLoad={(event) => event.currentTarget.parentElement?.classList.add("is-loaded")}
+                    onError={(event) => { event.currentTarget.hidden = true; }} />
+                </span>
+                <span>{symbol}</span>
+              </li>
+            ))}
+          </ol>
+        ) : (
+          <p className="hero-preview-status">{!result ? "Loading earnings…"
+            : !result.data || result.data.unavailable || result.data.pending ? "Earnings are temporarily unavailable."
+            : events.length ? "Market caps are unavailable for this day."
+            : "No earnings are scheduled for this day."}</p>
+        )}
+      </div>
+    </article>
+  );
+}

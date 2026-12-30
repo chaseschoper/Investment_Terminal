@@ -727,44 +727,77 @@ body {
   font-size: 9px;
 }
 
-.hero-calendar-preview {
+.hero-preview-calendar {
+  min-height: 210px;
+}
+
+.hero-calendar-preview,
+.hero-calendar-companies {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 6px;
 }
 
-.hero-calendar-preview > span {
-  height: 48px;
-  display: flex;
-  align-items: center;
-  flex-direction: column;
-  justify-content: center;
+.hero-calendar-preview button {
+  min-width: 0;
+  min-height: 44px;
+  display: grid;
+  place-content: center;
+  gap: 3px;
+  padding: 3px 0;
+  border: 1px solid #28445b;
+  border-radius: 6px;
+  background: #0d1a29;
+  color: #c6d7e8;
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.hero-calendar-preview button strong {
+  color: #f5faff;
+  font-size: 13px;
+}
+
+.hero-calendar-preview button:is(:hover, [aria-pressed="true"]) {
+  border-color: #46afa6;
+  background: #143740;
+}
+
+.hero-calendar-results {
+  min-height: 76px;
+  display: grid;
+  align-content: start;
   gap: 8px;
-  border: 1px solid rgba(96, 165, 250, 0.15);
-  border-radius: 5px;
-  background: rgba(15, 23, 42, 0.6);
 }
 
-.hero-calendar-preview b {
-  color: #94a3b8;
-  font-size: 9px;
+.hero-calendar-companies {
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 
-.hero-calendar-preview i {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: #263548;
+.hero-calendar-companies li {
+  min-width: 0;
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  color: #c6d7e8;
+  font-size: 10px;
+  font-weight: 700;
 }
 
-.hero-calendar-preview .has-event {
-  border-color: rgba(94, 234, 212, 0.34);
-  background: rgba(13, 148, 136, 0.12);
+.hero-calendar-companies li > span:last-child {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.hero-calendar-preview .has-event i {
-  background: #20d596;
-  box-shadow: 0 0 9px rgba(32, 213, 150, 0.6);
+.hero-calendar-companies .hero-company-logo {
+  border: 1px solid #2d4c63;
+  border-radius: 6px;
+  background: #142534;
 }
 
 .hero-preview-period {
@@ -828,7 +861,8 @@ body {
 @media (min-width: 1201px) {
   .welcome-hero {
     --hero-preview-width: clamp(216px, 16.5vw, 250px);
-    grid-template-columns: var(--hero-preview-width) minmax(0, 1040px) var(--hero-preview-width);
+    --hero-calendar-width: clamp(250px, 19vw, 300px);
+    grid-template-columns: var(--hero-calendar-width) minmax(0, 1040px) var(--hero-calendar-width);
     grid-template-areas: "revenue intro dcf" "calendar intro financials";
     justify-content: center;
     gap: 32px clamp(30px, 3vw, 54px);
@@ -836,7 +870,11 @@ body {
 
   .hero-preview-layer { display: contents; }
   .welcome-hero-content { grid-area: intro; }
-  .hero-preview-layer > .hero-preview-card { z-index: 2; }
+  .hero-preview-layer > .hero-preview-card {
+    z-index: 2;
+    max-width: var(--hero-preview-width);
+    justify-self: center;
+  }
   .hero-preview-layer > .hero-preview-revenue {
     grid-area: revenue;
     align-self: end;
@@ -850,6 +888,7 @@ body {
   .hero-preview-layer > .hero-preview-calendar {
     grid-area: calendar;
     align-self: start;
+    max-width: var(--hero-calendar-width);
     animation: hero-float-three 7.7s ease-in-out -4.1s infinite;
   }
   .hero-preview-layer > .hero-preview-financials {
@@ -894,7 +933,7 @@ body {
     width: min(420px, 100%);
   }
 
-  .hero-preview-layer > .hero-preview-card {
+  .hero-preview-layer > .hero-preview-card:not(.hero-preview-calendar) {
     min-height: 142px;
     padding: 16px;
   }

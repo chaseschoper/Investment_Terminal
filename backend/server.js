@@ -21576,6 +21576,30 @@ app.get("/api/earnings", async (req, res) => {
       rows.push(row);
       rawRowsBySymbol.set(symbol, rows);
     });
+    const fmpMarketCapBySymbol = new Map(
+      rawFmpList
+        .map((row) => [String(row.symbol || "").trim().toUpperCase(), toNumberOrNull(row.marketCap)])
+        .filter(([symbol, marketCap]) => symbol && marketCap > 0)
+    );
+    const missingCapSymbols = [...rawRowsBySymbol.keys()]
+      .filter((symbol) => !fmpMarketCapBySymbol.has(symbol))
+      .sort();
+    const marketCapRequests = [];
+    for (let offset = 0; offset < missingCapSymbols.length; offset += 100) {
+      const symbols = missingCapSymbols.slice(offset, offset + 100).join(",");
+      marketCapRequests.push(getFmpFastData(
+        `earnings-market-caps:${symbols}`,
+        "https://financialmodelingprep.com/stable/market-capitalization-batch",
+        { params: { symbols }, timeout: 2500, ttlMs: 60 * 60 * 1000 }
+      ));
+    }
+
+    const companyListRequest = getFmpFastData(
+      "earnings-company-names",
+      "https://financialmodelingprep.com/stable/stock-list",
+      { timeout: 2500, ttlMs: 24 * 60 * 60 * 1000 }
+    );
+
     const duplicateSymbols = [...rawRowsBySymbol.entries()]
       .filter(([, rows]) => rows.length > 1)
       .map(([symbol]) => symbol)
@@ -21609,41 +21633,31 @@ app.get("/api/earnings", async (req, res) => {
       canonicalRowsBySymbol.set(symbol, mergeCalendarRows(preferred, fallback));
     });
     const fmpList = [...canonicalRowsBySymbol.values()];
-    const calendarSymbols = [...new Set(fmpList
-      .map((row) => String(row.symbol || "").trim().toUpperCase())
-      .filter(Boolean))];
-    const quoteCandidateSymbols = [...new Set(dates.flatMap((date) =>
-      fmpList
-        .filter((row) => String(row.date || "").slice(0, 10) === date)
-        .map((row) => ({
-          symbol: String(row.symbol || "").trim().toUpperCase(),
-          rankValue: firstFiniteNumber(row.marketCap, row.revenueActual, row.revenueEstimated) || 0
-        }))
-        .filter((row) => row.symbol)
-        .sort((a, b) => b.rankValue - a.rankValue)
-        .slice(0, 100)
-        .map((row) => row.symbol)
-    ))].slice(0, 500);
-    const savedMarketCapBySymbol = new Map();
-    if (quoteCandidateSymbols.length) {
-      const savedStocks = await Stock.find(
-        { ticker: { $in: quoteCandidateSymbols } },
-        { ticker: 1, "data.marketCap": 1 }
-      ).lean().catch(() => []);
-      (savedStocks || []).forEach((stock) => {
-        const symbol = String(stock.ticker || "").trim().toUpperCase();
-        const marketCap = toNumberOrNull(stock.data?.marketCap);
-        if (symbol && marketCap !== null) savedMarketCapBySymbol.set(symbol, marketCap);
-      });
+    const [marketCapBatches, companyList] = await Promise.all([Promise.all(marketCapRequests), companyListRequest]);
+    const namesBySymbol = new Map();
+    for (const row of Array.isArray(companyList) ? companyList : []) {
+      if (rawRowsBySymbol.has(row.symbol) && row.companyName) namesBySymbol.set(row.symbol, row.companyName);
     }
-    const fmpMarketCapBySymbol = new Map(
-      rawFmpList
-        .map((row) => [String(row.symbol || "").trim().toUpperCase(), toNumberOrNull(row.marketCap)])
-        .filter(([symbol, marketCap]) => symbol && marketCap !== null)
-    );
-    savedMarketCapBySymbol.forEach((marketCap, symbol) => {
-      if (!fmpMarketCapBySymbol.has(symbol)) fmpMarketCapBySymbol.set(symbol, marketCap);
-    });
+    for (const batch of marketCapBatches) {
+      for (const row of Array.isArray(batch) ? batch : []) {
+        const symbol = String(row.symbol || "").trim().toUpperCase();
+        const marketCap = toNumberOrNull(row.marketCap);
+        if (symbol && marketCap > 0) fmpMarketCapBySymbol.set(symbol, marketCap);
+      }
+    }
+
+    const remainingSymbols = missingCapSymbols.filter((symbol) => !fmpMarketCapBySymbol.has(symbol));
+    if (remainingSymbols.length) {
+      const savedStocks = await resolveWithin(
+        Stock.find({ ticker: { $in: remainingSymbols } }, { ticker: 1, "data.marketCap": 1 }).lean().catch(() => []),
+        1000,
+        []
+      );
+      for (const stock of savedStocks) {
+        const marketCap = toNumberOrNull(stock.data?.marketCap);
+        if (marketCap > 0) fmpMarketCapBySymbol.set(stock.ticker, marketCap);
+      }
+    }
     const eventsByDate = new Map();
     fmpList.forEach((row) => {
       const date = String(row.date || "").slice(0, 10);
@@ -21653,7 +21667,7 @@ app.get("/api/earnings", async (req, res) => {
       const event = {
         date,
         symbol,
-        company: row.name || row.company || symbol,
+        company: row.name || row.company || namesBySymbol.get(symbol) || symbol,
         logo: getFinnhubLogoUrl(symbol),
         exchange: firstText(row.exchange, row.exchangeShortName),
         marketCap: firstFiniteNumber(

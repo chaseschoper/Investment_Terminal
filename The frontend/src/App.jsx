@@ -31,7 +31,7 @@ import StockExtendedQuote from "./StockExtendedQuote";
 import { Technicals, TechnicalPresets } from "./Technicals";
 import { ResearchLab } from "./ResearchLabs";
 import RevenueFlow from "./RevenueFlow";
-import { HomeDcfPreview, HomeIncomePreview, HomeRevenuePreview } from "./HomeMarketPreviews";
+import { HomeCalendarPreview, HomeDcfPreview, HomeIncomePreview, HomeRevenuePreview } from "./HomeMarketPreviews";
 import AuthPage, { AuthPasswordField } from "./AuthPage";
 import { calculateDcfProjection } from "./dcfProjection";
 import HomeTourPreview from "./HomeTourPreview";
@@ -10990,6 +10990,13 @@ const activeCompanyDocumentCards =
 
 const marketSignal = getMarketSignal(marketIndices);
 const marketClock = getMarketClock(marketClockNow);
+const marketToday = getMarketDateKey(getEasternParts(marketClockNow));
+const marketTodayLocal = new Date(`${marketToday}T12:00:00`);
+const homeCalendarWeekStart = getWeekStartIso(marketTodayLocal);
+const homeCalendarWeek = marketTodayLocal.getDay() === 0 || marketTodayLocal.getDay() === 6
+  ? shiftIsoDate(homeCalendarWeekStart, 7)
+  : homeCalendarWeekStart;
+
 const displayedStockPrice = stockChartMeta?.price ?? stockData?.price;
 const normalizeRevenueSegmentPanel = (source, fallbackTitle) => {
   const rows = Array.isArray(source?.segments) ? source.segments : [];
@@ -12867,23 +12874,15 @@ return (
             openPage("dcf-calculator");
           }} />
 
-          <button
-            className="hero-preview-card hero-preview-calendar"
-            type="button"
-            onClick={() => openPage("earnings-calendar")}
-          >
-            <span className="hero-preview-heading">
-              <span><small>Market calendar</small><strong>Upcoming events</strong></span>
-              <span className="hero-preview-arrow" aria-hidden="true"><span className="external-arrow" /></span>
-            </span>
-            <span className="hero-calendar-preview" aria-hidden="true">
-              {["M", "T", "W", "T", "F"].map((day, index) => (
-                <span className={index === 1 || index === 3 ? "has-event" : ""} key={`hero-calendar-${day}-${index}`}>
-                  <b>{day}</b><i />
-                </span>
-              ))}
-            </span>
-          </button>
+          <HomeCalendarPreview apiUrl={API_URL} weekStart={homeCalendarWeek} today={marketToday}
+            getLogo={getDefaultCompanyLogoUrl} onOpen={(weekStart, date) => {
+              calendarDateSelectionRef.current = { key: `earnings:${weekStart}`, userSelected: true };
+              setCalendarMode("earnings");
+              setEarningsWeekStart(weekStart);
+              setSelectedEarningsDate(date);
+              setSelectedCalendarEvent(null);
+              openPage("earnings-calendar");
+            }} />
 
           <HomeIncomePreview apiUrl={API_URL} logo={getDefaultCompanyLogoUrl("AAPL")} onOpen={(period) => {
             setFinancialStatementInput("AAPL");
