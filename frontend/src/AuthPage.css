@@ -208,6 +208,7 @@
 }
 
 .google-auth-official-button {
+  min-width: 0;
   display: grid;
   justify-items: center;
 }
@@ -374,8 +375,20 @@
   }
 }
 
-@media (max-width: 530px) {
+@media (max-width: 640px) {
   .auth-preview-grid {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .auth-preview-grid .hero-preview-controls button,
+  .auth-mix-view select,
+  .auth-back,
+  .auth-forgot,
+  .auth-switch .auth-text-button {
+    min-height: 44px;
+  }
+
+  .auth-preview-grid .hero-preview-controls button {
+    min-width: 44px;
   }
 }

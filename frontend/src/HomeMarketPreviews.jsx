@@ -168,7 +168,7 @@ export function HomeDcfPreview({ apiUrl, logo, onOpen, allowScenario = false }) 
       <div className="hero-dcf-preview">
         {allowScenario && (
           <div className="hero-preview-controls" role="group" aria-label="DCF model">
-            <button type="button" aria-pressed={!scenario} onClick={() => setScenario(false)}>FMP valuation</button>
+            <button type="button" aria-pressed={!scenario} onClick={() => setScenario(false)}>Valuation</button>
             <button type="button" aria-pressed={scenario} onClick={() => setScenario(true)}>Try a scenario</button>
           </div>
         )}
