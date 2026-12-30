@@ -5,6 +5,7 @@ const groups = [
     label: "Stocks",
     pages: [
       ["overview", "Stock Overview"],
+      ["etfs", "ETF Overview"],
       ["technicals", "Stock Technicals"],
       ["financial-statements", "Financial Statements"],
       ["fundamental-charts", "Fundamental Charts"],
@@ -29,7 +30,6 @@ const groups = [
     label: "Markets",
     pages: [
       ["market-overview", "Market Overview"],
-      ["etfs", "ETF Overview"],
       ["crypto", "Crypto Center"],
       ["forex", "Forex Overview"],
       ["treasury-rates", "Treasury Rates"],

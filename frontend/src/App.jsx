@@ -4245,6 +4245,15 @@ import axios from "axios";
 const API_URL =
   import.meta.env.VITE_API_URL ||
   "https://investment-terminal-jtng.onrender.com";
+const fetchStockSearchResults = async (query, { includeFunds = false, signal } = {}) => {
+  const { data } = await axios.get(`${API_URL}/api/search-stocks`, {
+    params: { q: query, ...(includeFunds ? { includeFunds: true } : {}) },
+    timeout: 4500,
+    signal
+  });
+  return Array.isArray(data?.results) ? data.results : [];
+};
+
 const FINANCIAL_HISTORY_VERSION = 163;
 const STOCK_ESTIMATE_VERSION = 23;
 const INTERIM_HISTORY_VERSION = 6;
@@ -5070,6 +5079,7 @@ function App() {
   const stockMetricGroupRequestsRef = useRef(new Set());
   const stockOverviewFullRequestRef = useRef("");
   const stockSearchBlurTimerRef = useRef(null);
+  const overviewSearchAbortRef = useRef(null);
   const latestComparisonRequest = useRef(0);
   const liveEarningsHydratedRef = useRef("");
   const calendarRetryTimerRef = useRef(null);
@@ -5479,14 +5489,17 @@ const [hasMeaningfulSavedLists, setHasMeaningfulSavedLists] =
 
   const [searchInput, setSearchInput] =
     useState("NVDA");
-  const [stockSearchSuggestions, setStockSearchSuggestions] =
-    useState([]);
+  const [stockSearchResponse, setStockSearchResponse] = useState(null);
   const [isStockSearchSuggesting, setIsStockSearchSuggesting] =
     useState(false);
   const [showStockSearchSuggestions, setShowStockSearchSuggestions] =
     useState(false);
   const [activePage, setActivePage] =
     useState(() => readReturnLink() ? "performance-lab" : "home");
+  const stockSearchSuggestions =
+    stockSearchResponse?.page === activePage && stockSearchResponse.query === searchInput.trim()
+      ? stockSearchResponse.results
+      : [];
   const [savedProjections, setSavedProjections] =
     useState(() => initialSavedListsRef.current.projections);
 
@@ -6062,38 +6075,35 @@ const [hasMeaningfulSavedLists, setHasMeaningfulSavedLists] =
 
 useEffect(() => {
   const query = searchInput.trim();
-  const canSuggest =
-    ["overview", "projections"].includes(activePage) &&
-    query.length >= 2;
+  const includeFunds = activePage === "overview";
+  const canSuggest = includeFunds ? /[a-z0-9]/i.test(query) : activePage === "projections" && query.length >= 2;
 
   if (!canSuggest) {
-    setStockSearchSuggestions([]);
+    setStockSearchResponse(null);
     setIsStockSearchSuggesting(false);
-    return undefined;
+    return;
   }
 
-  let isActive = true;
+  const controller = new AbortController();
   const timer = window.setTimeout(async () => {
     try {
       setIsStockSearchSuggesting(true);
-      const { data } = await axios.get(`${API_URL}/api/search-stocks`, {
-        params: { q: query },
-        timeout: 4500
-      });
-      if (!isActive) return;
-      setStockSearchSuggestions(Array.isArray(data?.results) ? data.results : []);
-    } catch (error) {
-      if (isActive) setStockSearchSuggestions([]);
+      const results = await fetchStockSearchResults(query, { includeFunds, signal: controller.signal });
+      if (!controller.signal.aborted) setStockSearchResponse({ query, page: activePage, results });
+    } catch {
+      if (!controller.signal.aborted) setStockSearchResponse(null);
     } finally {
-      if (isActive) setIsStockSearchSuggesting(false);
+      if (!controller.signal.aborted) setIsStockSearchSuggesting(false);
     }
   }, 180);
 
   return () => {
-    isActive = false;
+    controller.abort();
     window.clearTimeout(timer);
   };
 }, [searchInput, activePage]);
+
+useEffect(() => () => overviewSearchAbortRef.current?.abort(), [searchInput, activePage]);
 
 useEffect(() => {
   const query = etfSearchInput.trim();
@@ -11756,12 +11766,17 @@ const comparisonSection = (
 );
 
 const selectStockSearchSuggestion = (item, destinationPage = "overview") => {
+  overviewSearchAbortRef.current?.abort();
+  if (destinationPage === "overview" && (item.isEtf || item.isFund)) {
+    openEtfFromStockSearch(item.symbol);
+    return;
+  }
   const symbol = normalizeStockSearchSymbol(item?.symbol);
   if (!symbol) return;
   if (warnStockOnlySymbol(symbol)) return;
 
   setSearchInput(symbol);
-  setStockSearchSuggestions([]);
+  setStockSearchResponse(null);
   setShowStockSearchSuggestions(false);
   setActivePage(destinationPage);
 
@@ -11793,6 +11808,18 @@ const searchEtfSymbol = (symbol) => {
   setEtfChartError("");
   setIsEtfLoading(true);
   setEtfTicker(cleanSymbol);
+};
+
+const openEtfOverviewSymbol = (symbol) => {
+  searchEtfSymbol(symbol);
+  openPage("etfs");
+};
+
+const openEtfFromStockSearch = (symbol) => {
+  setSearchInput(ticker);
+  setStockSearchResponse(null);
+  setShowStockSearchSuggestions(false);
+  openEtfOverviewSymbol(symbol);
 };
 
 const resolveEtfSearchInputToSymbol = async () => {
@@ -11883,7 +11910,7 @@ const openStockOverviewSymbol = (symbol) => {
   if (warnStockOnlySymbol(cleanSymbol)) return;
 
   setSearchInput(cleanSymbol);
-  setStockSearchSuggestions([]);
+  setStockSearchResponse(null);
   setShowStockSearchSuggestions(false);
   const wasAlreadyOnOverview = activePage === "overview";
   setActivePage("overview");
@@ -12056,11 +12083,7 @@ const resolveSearchInputToSymbol = async (rawInput) => {
   if (/^[A-Z0-9.-]{1,12}$/.test(normalizedValue) && !/\s/.test(value)) return normalizedValue;
 
   try {
-    const { data } = await axios.get(`${API_URL}/api/search-stocks`, {
-      params: { q: value },
-      timeout: 4500
-    });
-    const firstMatch = Array.isArray(data?.results) ? data.results[0] : null;
+    const [firstMatch] = await fetchStockSearchResults(value);
     if (firstMatch?.symbol) return String(firstMatch.symbol).toUpperCase();
   } catch (error) {
     console.error("Stock search lookup failed", error);
@@ -12072,7 +12095,7 @@ const resolveSearchInputToSymbol = async (rawInput) => {
 const renderStockSearchSuggestions = (destinationPage = "overview") => {
   const shouldShow =
     showStockSearchSuggestions &&
-    searchInput.trim().length >= 2 &&
+    searchInput.trim().length >= (destinationPage === "overview" ? 1 : 2) &&
     (stockSearchSuggestions.length || isStockSearchSuggesting);
 
   if (!shouldShow) return null;
@@ -12109,7 +12132,9 @@ const renderStockSearchSuggestions = (destinationPage = "overview") => {
                 <strong>{item.symbol}</strong>
                 <em>{item.name}</em>
               </span>
-              {item.exchange && <small>{item.exchange}</small>}
+              {(item.isEtf || item.isFund || item.exchange) && (
+                <small>{item.isEtf ? "ETF" : item.isFund ? "Fund" : item.exchange}</small>
+              )}
             </button>
           );
         })
@@ -12649,7 +12674,32 @@ const exportDcf = () => {
 
 const handleStockSearchSubmit = async (event, destinationPage = "overview") => {
   event.preventDefault();
-  const symbol = await resolveSearchInputToSymbol(searchInput);
+  const query = searchInput.trim();
+  if (!query) return;
+  let symbol;
+  if (destinationPage === "overview") {
+    overviewSearchAbortRef.current?.abort();
+    const controller = new AbortController();
+    overviewSearchAbortRef.current = controller;
+    let results = stockSearchSuggestions;
+    try {
+      if (!results.length) {
+        results = await fetchStockSearchResults(query, { includeFunds: true, signal: controller.signal });
+      }
+    } catch {
+      // A ticker can still load through the stock endpoint if suggestions are unavailable.
+    }
+    if (controller.signal.aborted) return;
+    const match = results.find((item) => normalizeStockSearchSymbol(item.symbol) === normalizeStockSearchSymbol(query))
+      || results[0];
+    if (match?.isEtf || match?.isFund) {
+      openEtfFromStockSearch(match.symbol);
+      return;
+    }
+    symbol = normalizeStockSearchSymbol(match?.symbol || query);
+  } else {
+    symbol = await resolveSearchInputToSymbol(query);
+  }
   if (!symbol) return;
   if (warnStockOnlySymbol(symbol)) return;
 
@@ -12658,7 +12708,7 @@ const handleStockSearchSubmit = async (event, destinationPage = "overview") => {
   if (destinationPage === "overview") setActiveStockOverviewSection("");
   setSearchInput(symbol);
   setShowStockSearchSuggestions(false);
-  setStockSearchSuggestions([]);
+  setStockSearchResponse(null);
 
   if (symbol !== ticker) {
     setTicker(symbol);
@@ -12926,8 +12976,7 @@ return (
           <div className="welcome-actions">
             <HomeMarketSearch apiUrl={API_URL} renderLogo={renderHomeSearchLogo} onSelect={(item) => {
               if (item.type === "etf" || item.type === "fund") {
-                searchEtfSymbol(item.symbol);
-                openPage("etfs");
+                openEtfOverviewSymbol(item.symbol);
                 return;
               }
               openGuestMarketTapeItem(item);
@@ -15194,14 +15243,14 @@ return (
               setShowStockSearchSuggestions(false);
             }, 140);
           }}
-          placeholder="Search ticker or company..."
+          placeholder="Search stocks or ETFs..."
           autoComplete="off"
         />
         {renderStockSearchSuggestions("overview")}
       </div>
 
       <button type="submit">
-        {isStockLoading ? "Loading..." : "Search Stock"}
+        {isStockLoading ? "Loading..." : "Search"}
       </button>
     </form>
   </div>
