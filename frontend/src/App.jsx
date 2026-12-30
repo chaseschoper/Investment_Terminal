@@ -33,6 +33,8 @@ import { ResearchLab } from "./ResearchLabs";
 import RevenueFlow from "./RevenueFlow";
 import { HomeDcfPreview, HomeRevenuePreview } from "./HomeMarketPreviews";
 import HomeTourPreview from "./HomeTourPreview";
+import HomeMarketSearch from "./HomeMarketSearch";
+import SiteNavigation from "./SiteNavigation";
 const formatMoney = (value) => {
 
   if (value === null || value === undefined) return "N/A";
@@ -12807,43 +12809,7 @@ return (
 
     </div>
 
-    <nav className="section-tabs" aria-label="MrktRally pages">
-      {[
-        ["home", "Home"],
-        ["overview", "Stock Overview"],
-        ["technicals", "Stock Technicals"],
-        ["financial-statements", "Financial Statements"],
-        ["fundamental-charts", "Fundamental Charts"],
-        ["projections", "Projections"],
-        ["comparison", "Compare"],
-        ["performance-lab", "Performance Lab"],
-        ["thesis-tracker", "Thesis Tracker"],
-        ["dividend-lab", "Dividend Lab"],
-        ["earnings-lab", "Earnings Lab"],
-        ["congressional-trades", "Congressional Trades"],
-        ["institutional-holdings", "Institutional Holdings"],
-        ["stock-screener", "Stock Screener"],
-        ["dcf-calculator", "DCF Calculator"],
-        ["market-overview", "Market Overview"],
-        ["etfs", "ETF Overview"],
-        ["portfolio", "Portfolio"],
-        ["earnings-calendar", "Calendar"],
-        ["treasury-rates", "Treasury Rates"],
-        ["crypto", "Crypto Center"],
-        ["forex", "FOREX Overview"],
-        ["news", "News"],
-        ["profile", "Profile"]
-      ].map(([page, label]) => (
-        <button
-          key={page}
-          type="button"
-          className={activePage === page ? "active" : ""}
-          onClick={() => openPage(page)}
-        >
-          {label}
-        </button>
-      ))}
-    </nav>
+    <SiteNavigation activePage={activePage} onNavigate={openPage} />
 
     {/* MAIN */}
 
@@ -12919,9 +12885,15 @@ return (
           </h1>
           <p>Charts, company financials, estimates, calendars, filings, market news, and portfolio tools in one focused research terminal.</p>
           <div className="welcome-actions">
-            <button className="welcome-action" type="button" onClick={() => openPage("overview")}>
-              Explore the market
-            </button>
+            <HomeMarketSearch apiUrl={API_URL} onSelect={(item) => {
+              if (item.type === "etf" || item.type === "fund") {
+                searchEtfSymbol(item.symbol);
+                openPage("etfs");
+                return;
+              }
+              openGuestMarketTapeItem(item);
+              window.scrollTo({ top: 0, behavior: "smooth" });
+            }} />
             {!user && (
               <button
                 className="welcome-action welcome-auth-action"

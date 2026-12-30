@@ -17021,17 +17021,20 @@ function searchAlternativeMarketSymbols(symbolMap, query, marketType) {
     .sort((a, b) => {
       const aSymbol = String(a.symbol || "").toUpperCase();
       const bSymbol = String(b.symbol || "").toUpperCase();
-      const rank = (symbol) => {
+      const rank = (symbol, name) => {
         const compactSymbol = symbol.replace(/[^A-Z0-9]/g, "");
         if (symbol === cleanQuery || compactSymbol === compactQuery) return 0;
-        if (marketType === "crypto" && compactSymbol === `${compactQuery}USD`) return 1;
-        if (marketType === "forex" && compactSymbol === compactQuery) return 1;
-        if (symbol.startsWith(compactQuery) || compactSymbol.startsWith(compactQuery)) return 2;
-        if (symbol.includes(compactQuery) || compactSymbol.includes(compactQuery)) return 3;
-        return 4;
+        if (marketType === "crypto") {
+          const baseName = String(name || "").toUpperCase().replace(/ USD$/, "").replace(/[^A-Z0-9]/g, "");
+          if (compactSymbol.endsWith("USD") && baseName === compactQuery) return 1;
+          if (compactSymbol === `${compactQuery}USD`) return 2;
+        }
+        if (symbol.startsWith(compactQuery) || compactSymbol.startsWith(compactQuery)) return 3;
+        if (symbol.includes(compactQuery) || compactSymbol.includes(compactQuery)) return 4;
+        return 5;
       };
-      const rankA = rank(aSymbol);
-      const rankB = rank(bSymbol);
+      const rankA = rank(aSymbol, a.name);
+      const rankB = rank(bSymbol, b.name);
       if (rankA !== rankB) return rankA - rankB;
       return aSymbol.localeCompare(bSymbol);
     })
@@ -22573,10 +22576,10 @@ res.status(500).json({ error: "Password reset failed" });
 app.get("/api/search-stocks", async (req, res) => {
 try {
 const query = String(req.query.q || "").trim();
-if (query.length < 2) return res.json({ results: [] });
+if (!query) return res.json({ results: [] });
 
 const cleanQuery = query.replace(/[^a-zA-Z0-9 .&'-]/g, "").slice(0, 60);
-if (cleanQuery.length < 2) return res.json({ results: [] });
+if (!/[a-z0-9]/i.test(cleanQuery)) return res.json({ results: [] });
 const includeFunds = String(req.query.includeFunds || "").toLowerCase() === "true";
 const fundsOnly = String(req.query.fundsOnly || "").toLowerCase() === "true";
 
@@ -22584,6 +22587,19 @@ const cacheKey = `${cleanQuery.toLowerCase()}:${fundsOnly ? "funds-only-v2" : in
 const cached = stockSearchCache.get(cacheKey);
 if (cached && cached.expiresAt > Date.now()) return res.json({ results: cached.results });
 
+const exactSymbol = cleanQuery.toUpperCase();
+const profilePromise = includeFunds && /^[A-Z0-9.-]{1,12}$/.test(exactSymbol)
+  ? getFmpFastData(`search-profile:${exactSymbol}`, "https://financialmodelingprep.com/stable/profile", {
+    params: { symbol: exactSymbol },
+    timeout: 1800
+  })
+  : null;
+const etfListPromise = includeFunds
+  ? getFmpFastData("stock-search-etf-list", "https://financialmodelingprep.com/stable/etf-list", {
+    timeout: 1800,
+    ttlMs: 12 * 60 * 60 * 1000
+  })
+  : null;
 let rows = [];
 if (process.env.FMP_API_KEY && canUseFmp()) {
   const endpoints = [
@@ -22657,23 +22673,20 @@ if (!fundsOnly) {
   if (sp500Rows.length) rows.unshift(...sp500Rows);
 }
 
-if (includeFunds && /^[A-Z0-9.-]{1,12}$/.test(cleanQuery.toUpperCase())) {
-  const exactSymbol = cleanQuery.toUpperCase();
-  const fundRow = await resolveWithin(
-    fetchEtfData(exactSymbol).then((fund) => fund ? ({
-      symbol: fund.symbol || exactSymbol,
-      name: fund.name || exactSymbol,
-      exchange: fund.profile?.exchange || fund.exchange || (fund.type === "Mutual Fund" ? "MUTF" : "ETF"),
-      exchangeFullName: fund.profile?.provider || fund.profile?.exchange || "",
-      type: fund.type || "ETF",
-      isEtf: fund.type !== "Mutual Fund",
-      isFund: fund.type === "Mutual Fund",
-      logo: fund.logo || getFinnhubLogoUrl(exactSymbol)
-    }) : null),
-    2600,
-    null
-  ).catch(() => null);
-  if (fundRow?.symbol) rows.unshift(fundRow);
+const [profileData, etfList] = await Promise.all([profilePromise, etfListPromise]);
+const etfSymbols = new Set((Array.isArray(etfList) ? etfList : []).map((row) => row.symbol));
+const listedEtf = Array.isArray(etfList) ? etfList.find((row) => row.symbol === exactSymbol) : null;
+if (listedEtf) rows.unshift({ ...listedEtf, isEtf: true });
+const profile = Array.isArray(profileData) ? profileData[0] : profileData;
+if (profile?.symbol?.toUpperCase() === exactSymbol) {
+  rows.unshift({
+    symbol: exactSymbol,
+    name: profile.companyName,
+    exchange: profile.exchange,
+    exchangeFullName: profile.exchangeFullName,
+    isEtf: profile.isEtf,
+    isFund: profile.isFund
+  });
 }
 
 const seen = new Set();
@@ -22724,6 +22737,7 @@ const matchesStockSearchQuery = (item) => {
     .filter((token) => token.length > 1);
   if (!tokens.length) return true;
   const symbol = String(item.symbol || "").toLowerCase();
+  if (symbol.replace(/[.-]/g, "") === queryText.replace(/[.-]/g, "")) return true;
   const words = String(item.name || "")
     .toLowerCase()
     .split(/[^a-z0-9]+/i)
@@ -22750,8 +22764,8 @@ const results = rows
     );
     const exchange = firstText(row.exchange, row.stockExchange, row.exchangeShortName, row?.data?.exchange);
     const type = firstText(row.type, row.securityType);
-    const rowIsEtf = row.isEtf === true || /\b(etf|etn|trust)\b/i.test(`${type} ${name}`);
-    const rowIsFund = row.isFund === true || /\b(mutual fund|index fund|fund)\b/i.test(`${type} ${name}`);
+    const rowIsEtf = etfSymbols.has(symbol) || (row.isEtf ?? /\b(etf|etn)\b/i.test(`${type} ${name}`));
+    const rowIsFund = row.isFund ?? (!row.isSp500Constituent && (exchange === "MUTF" || /\b(mutual fund|index fund|fund)\b/i.test(`${type} ${name}`)));
     return {
       symbol,
       name,
