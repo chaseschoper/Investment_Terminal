@@ -31,7 +31,9 @@ import StockExtendedQuote from "./StockExtendedQuote";
 import { Technicals, TechnicalPresets } from "./Technicals";
 import { ResearchLab } from "./ResearchLabs";
 import RevenueFlow from "./RevenueFlow";
-import { HomeDcfPreview, HomeRevenuePreview } from "./HomeMarketPreviews";
+import { HomeDcfPreview, HomeIncomePreview, HomeRevenuePreview } from "./HomeMarketPreviews";
+import AuthPage, { AuthPasswordField } from "./AuthPage";
+import { calculateDcfProjection } from "./dcfProjection";
 import HomeTourPreview from "./HomeTourPreview";
 import HomeMarketSearch from "./HomeMarketSearch";
 import SiteNavigation from "./SiteNavigation";
@@ -5156,7 +5158,7 @@ const requireAuth = (message = "Log in or sign up to save this.") => {
   return false;
 };
 
-const completeAuth = async (data, successMessage) => {
+const completeAuth = async (data) => {
   if (data.user) {
     const accountSnapshot = readSavedListsSnapshot(data.user);
     initialSavedUserRef.current = data.user;
@@ -5184,12 +5186,11 @@ const completeAuth = async (data, successMessage) => {
   setResetPassword("");
   setAcceptedPolicies(false);
 
-  alert(successMessage);
   await loadUserData(data.user, data.token);
 };
 
 const handleAuth = async () => {
-
+  setAuthMessage("");
   try {
     if (!isLogin && !acceptedPolicies) {
       setAuthMessage("Please agree to the Terms, Privacy Policy, Cookie Policy, and Disclaimer before creating an account.");
@@ -5220,21 +5221,9 @@ const handleAuth = async () => {
       body
     );
 
-    await completeAuth(
-      response.data,
-      isLogin
-        ? "Login successful"
-        : "Account created"
-    );
-
+    await completeAuth(response.data);
   } catch (err) {
-
-    console.error(err);
-
-    alert(
-      err.response?.data?.error ||
-      "Authentication failed"
-    );
+    setAuthMessage(err.response?.data?.error || "Authentication failed. Please try again.");
   } finally {
     setIsAuthSubmitting(false);
   }
@@ -5254,7 +5243,7 @@ const handleGoogleCredential = async (credential) => {
       policyVersion: CURRENT_POLICY_VERSION,
       mode: isLogin ? "login" : "signup"
     });
-    await completeAuth(response.data, "Google sign-in successful");
+    await completeAuth(response.data);
   } catch (err) {
     console.error(err);
     const errorData = err.response?.data || {};
@@ -5264,7 +5253,7 @@ const handleGoogleCredential = async (credential) => {
       setAuthMessage(errorData.error || "No account found. Please create an account first.");
       return;
     }
-    alert(errorData.error || "Google sign-in failed");
+    setAuthMessage(errorData.error || "Google sign-in failed. Please try again.");
   } finally {
     setIsAuthSubmitting(false);
   }
@@ -5310,10 +5299,10 @@ const handleResetPassword = async () => {
       token: passwordResetToken,
       password: resetPassword
     });
-    await completeAuth(response.data, "Password reset successful");
+    await completeAuth(response.data);
   } catch (err) {
     console.error(err);
-    alert(err.response?.data?.error || "Password reset failed");
+    setAuthMessage(err.response?.data?.error || "Password reset failed. Please try again.");
   } finally {
     setIsAuthSubmitting(false);
   }
@@ -5416,7 +5405,7 @@ useEffect(() => {
 }, [GOOGLE_CLIENT_ID]);
 
 useEffect(() => {
-  if (!showAuth || isRecoveringPassword || !GOOGLE_CLIENT_ID || !googleButtonRef.current) return;
+  if (!showAuth || isRecoveringPassword || !GOOGLE_CLIENT_ID || (!isLogin && !acceptedPolicies) || !googleButtonRef.current) return;
   setIsGoogleButtonReady(false);
 
   const renderGoogleButton = () => {
@@ -5431,7 +5420,7 @@ useEffect(() => {
       size: "large",
       type: "standard",
       shape: "rectangular",
-      width: 330,
+      width: Math.min(360, Math.floor(googleButtonRef.current.clientWidth)),
       text: "continue_with"
     });
     setIsGoogleButtonReady(true);
@@ -5445,7 +5434,7 @@ useEffect(() => {
   const existingScript = document.querySelector("script[src='https://accounts.google.com/gsi/client']");
   if (existingScript) {
     existingScript.addEventListener("load", renderGoogleButton, { once: true });
-    return;
+    return () => existingScript.removeEventListener("load", renderGoogleButton);
   }
 
   const script = document.createElement("script");
@@ -5454,6 +5443,7 @@ useEffect(() => {
   script.defer = true;
   script.addEventListener("load", renderGoogleButton, { once: true });
   document.body.appendChild(script);
+  return () => script.removeEventListener("load", renderGoogleButton);
 }, [showAuth, isLogin, isRecoveringPassword, GOOGLE_CLIENT_ID, acceptedPolicies]);
 
 
@@ -9742,56 +9732,7 @@ const dcfAdvancedDetailKeys = dcfAdvancedEditedRow
   ? Object.keys(dcfAdvancedEditedRow).filter((key) => !["symbol", "name"].includes(key))
   : [];
 
-const dcfProjection = (() => {
-  const latestFreeCashFlow = Number(dcfData?.inputs?.latestFreeCashFlow);
-  const cash = Number(dcfData?.inputs?.cashAndEquivalents || 0);
-  const debt = Number(dcfData?.inputs?.totalDebt || 0);
-  const shares = Number(dcfData?.inputs?.sharesOutstanding);
-  const growthRate = Number(dcfAssumptions.growthRate) / 100;
-  const discountRate = Number(dcfAssumptions.discountRate) / 100;
-  const terminalGrowthRate = Number(dcfAssumptions.terminalGrowthRate) / 100;
-  const years = Math.max(1, Math.min(10, Math.round(Number(dcfAssumptions.years) || 5)));
-
-  if (
-    !Number.isFinite(latestFreeCashFlow) ||
-    !Number.isFinite(shares) ||
-    shares <= 0 ||
-    !Number.isFinite(discountRate) ||
-    discountRate <= terminalGrowthRate
-  ) {
-    return null;
-  }
-
-  let projectedFreeCashFlow = latestFreeCashFlow;
-  let presentValue = 0;
-  const rows = [];
-
-  for (let year = 1; year <= years; year += 1) {
-    projectedFreeCashFlow *= 1 + growthRate;
-    const discountedFreeCashFlow = projectedFreeCashFlow / ((1 + discountRate) ** year);
-    presentValue += discountedFreeCashFlow;
-    rows.push({
-      year: `Y${year}`,
-      freeCashFlow: projectedFreeCashFlow,
-      presentValue: discountedFreeCashFlow
-    });
-  }
-
-  const terminalValue = projectedFreeCashFlow * (1 + terminalGrowthRate) / (discountRate - terminalGrowthRate);
-  const presentTerminalValue = terminalValue / ((1 + discountRate) ** years);
-  const enterpriseValue = presentValue + presentTerminalValue;
-  const equityValue = enterpriseValue + cash - debt;
-  const fairValuePerShare = equityValue / shares;
-
-  return {
-    rows,
-    terminalValue,
-    presentTerminalValue,
-    enterpriseValue,
-    equityValue,
-    fairValuePerShare
-  };
-})();
+const dcfProjection = calculateDcfProjection(dcfData?.inputs, dcfAssumptions);
 
 const getFundamentalCompanyMeta = (symbol) => {
   const cleanSymbol = String(symbol || "").trim().toUpperCase();
@@ -12757,7 +12698,9 @@ const openStockTechnicals = (symbol) => {
 
 return (
 
+  <>
   <div
+    hidden={showAuth}
     className={`app${HOLIDAY_THEME_ENABLED ? ` holiday-theme holiday-page-${activePage}` : ""}`}
     style={HOLIDAY_THEME_ENABLED ? {
       "--holiday-page-accent": activeHolidayDecoration.accent,
@@ -12888,8 +12831,7 @@ return (
             handleSignOut();
             return;
           }
-          setAuthPrompt("");
-          setShowAuth(true);
+          requireAuth("");
         }}
         title={user ? `Sign out ${user.username}` : "Login or create an account"}
       >
@@ -12943,28 +12885,13 @@ return (
             </span>
           </button>
 
-          <button
-            className="hero-preview-card hero-preview-financials"
-            type="button"
-            onClick={() => {
-              setFinancialStatementInput("AAPL");
-              setFinancialStatementTicker("AAPL");
-              openPage("financial-statements");
-            }}
-          >
-            <span className="hero-preview-heading">
-              <span className="hero-preview-company">
-                <span className="hero-company-logo"><span>AP</span><img src={getDefaultCompanyLogoUrl("AAPL")} alt="" onLoad={(event) => event.currentTarget.parentElement?.classList.add("is-loaded")} /></span>
-                <span><small>Financial statements</small><strong>AAPL · FY 2025</strong></span>
-              </span>
-              <span className="hero-preview-arrow" aria-hidden="true"><span className="external-arrow" /></span>
-            </span>
-            <span className="hero-financial-preview" aria-hidden="true">
-              <span><b>Revenue</b><strong>$416.2B</strong></span>
-              <span><b>Net income</b><strong>$112.0B</strong></span>
-              <span><b>Free cash flow</b><strong>$98.8B</strong></span>
-            </span>
-          </button>
+          <HomeIncomePreview apiUrl={API_URL} logo={getDefaultCompanyLogoUrl("AAPL")} onOpen={(period) => {
+            setFinancialStatementInput("AAPL");
+            setFinancialStatementTicker("AAPL");
+            setFinancialStatementType("income");
+            setFinancialStatementPeriod(period);
+            openPage("financial-statements");
+          }} />
         </div>
 
         <div className="welcome-hero-content">
@@ -12986,13 +12913,7 @@ return (
               <button
                 className="welcome-action welcome-auth-action"
                 type="button"
-                onClick={() => {
-                  setAuthPrompt("");
-                  setAuthMessage("");
-                  setIsLogin(true);
-                  setIsRecoveringPassword(false);
-                  setShowAuth(true);
-                }}
+                onClick={() => requireAuth("")}
               >
                 Login / Sign Up
               </button>
@@ -18449,194 +18370,100 @@ return (
 {false && activePage === "mr-rally" && mrRallySection}
 
 
-{/* AUTH POPUP */}
+</div>
+</div>
 
-{showAuth && createPortal((
-
-  <div className="auth-overlay">
-
-    <div className="auth-box">
-
-      <h2>
-        {isRecoveringPassword
-          ? "Reset Password"
-          : isLogin
-            ? "Login"
-            : "Create Account"}
-      </h2>
-
-      {authPrompt && (
-        <div className="auth-required-message">
-          {authPrompt}
-        </div>
-      )}
-
-      {authMessage && (
-        <div className="auth-required-message">
-          {authMessage}
-        </div>
-      )}
-
+{showAuth && (
+  <AuthPage apiUrl={API_URL} brand={MRKTRALLY_LOGO_SRC} getLogo={getDefaultCompanyLogoUrl}
+    title={isRecoveringPassword ? "Reset your password" : isLogin ? "Sign in to MrktRally" : "Create your account"}
+    backLabel={activePage === "home" ? "Back to home" : "Back to research"}
+    onBack={() => {
+      setShowAuth(false);
+      setAuthPrompt("");
+      setAuthMessage("");
+      setPassword("");
+      setResetPassword("");
+      setPasswordResetToken("");
+    }}>
+    {authPrompt && <p className="auth-required-message">{authPrompt}</p>}
+    {authMessage && <p className="auth-required-message" role="status">{authMessage}</p>}
+    <form className="auth-form" aria-busy={isAuthSubmitting} onSubmit={(event) => {
+      event.preventDefault();
+      if (isAuthSubmitting) return;
+      if (!isRecoveringPassword) handleAuth();
+      else if (passwordResetToken) handleResetPassword();
+      else handleForgotPassword();
+    }}>
       {!isLogin && !isRecoveringPassword && (
-        <input
-          placeholder="Username"
-          value={username}
-          onChange={(e) =>
-            setUsername(e.target.value)
-          }
-        />
+        <label>Username
+          <input name="username" autoComplete="username" value={username} required
+            onChange={(event) => setUsername(event.target.value)} />
+        </label>
       )}
-
-      <input
-        placeholder="Email"
-        value={email}
-        onChange={(e) =>
-          setEmail(e.target.value)
-        }
-      />
-
-      {isRecoveringPassword && passwordResetToken ? (
-        <input
-          type="password"
-          placeholder="New password"
-          value={resetPassword}
-          onChange={(e) =>
-            setResetPassword(e.target.value)
-          }
-        />
-      ) : !isRecoveringPassword ? (
-        <input
-          type="password"
-          placeholder="Password"
-          value={password}
-          onChange={(e) =>
-            setPassword(e.target.value)
-          }
-        />
-      ) : null}
-
+      <label>Email
+        <input name="email" type="email" autoComplete={isLogin && !isRecoveringPassword ? "username" : "email"}
+          value={email} required placeholder="you@example.com" onChange={(event) => setEmail(event.target.value)} />
+      </label>
+      {(!isRecoveringPassword || passwordResetToken) && (
+        <AuthPasswordField key={`${isRecoveringPassword}-${isLogin}`}
+          label={isRecoveringPassword ? "New password" : "Password"}
+          autoComplete={isLogin && !isRecoveringPassword ? "current-password" : "new-password"}
+          value={isRecoveringPassword ? resetPassword : password}
+          onChange={isRecoveringPassword ? setResetPassword : setPassword} />
+      )}
+      {isLogin && !isRecoveringPassword && (
+        <button type="button" className="auth-text-button auth-forgot" onClick={() => {
+          setIsRecoveringPassword(true);
+          setPasswordResetToken("");
+          setAuthPrompt("");
+          setAuthMessage("");
+        }}>Forgot password?</button>
+      )}
       {!isLogin && !isRecoveringPassword && (
-        <label className="auth-policy-agreement">
-          <input
-            type="checkbox"
-            checked={acceptedPolicies}
-            onChange={(event) => setAcceptedPolicies(event.target.checked)}
-          />
-          <span>
-            I agree to MrktRally's{" "}
+        <div className="auth-policy-agreement">
+          <input id="auth-agree" type="checkbox" required checked={acceptedPolicies}
+            onChange={(event) => setAcceptedPolicies(event.target.checked)} />
+          <div>
+            <label htmlFor="auth-agree">I agree to MrktRally’s</label>{" "}
             <button type="button" onClick={() => setActivePolicyKey("terms")}>Terms</button>,{" "}
             <button type="button" onClick={() => setActivePolicyKey("privacy")}>Privacy Policy</button>,{" "}
             <button type="button" onClick={() => setActivePolicyKey("cookies")}>Cookie Policy</button>, and{" "}
             <button type="button" onClick={() => setActivePolicyKey("disclaimer")}>Disclaimer</button>.
-          </span>
-        </label>
+          </div>
+        </div>
       )}
-
-      <button
-        disabled={isAuthSubmitting}
-        onClick={
-          isRecoveringPassword
-            ? passwordResetToken
-              ? handleResetPassword
-              : handleForgotPassword
-            : handleAuth
-        }
-      >
-        {isAuthSubmitting
-          ? "Working..."
-          : isRecoveringPassword
-          ? passwordResetToken
-            ? "Reset Password"
-            : "Send Reset Link"
-          : isLogin
-            ? "Login"
-            : "Create Account"}
+      <button type="submit" className="auth-submit" disabled={isAuthSubmitting}>
+        {isAuthSubmitting ? "Working…" : isRecoveringPassword
+          ? (passwordResetToken ? "Reset password" : "Send reset link")
+          : isLogin ? "Sign in" : "Create account"}
       </button>
-
-      {!isRecoveringPassword && (
-        <>
-          {GOOGLE_CLIENT_ID ? (
-            <div
-              className={`google-auth-button ${!isLogin && !acceptedPolicies ? "google-auth-button-disabled" : ""}`}
-            >
-              <div
-                className="google-auth-official-button"
-                ref={googleButtonRef}
-              />
-              {!isGoogleButtonReady && (
-                <button
-                  type="button"
-                  className="google-auth-fallback-button"
-                  disabled={!isLogin && !acceptedPolicies}
-                  onClick={() => setAuthMessage("Google sign-in is loading. Try again in a moment.")}
-                >
-                  <span aria-hidden="true">G</span>
-                  Continue with Google
-                </button>
-              )}
-            </div>
-          ) : (
-            <div className="auth-required-message">
-              Google sign-in needs a Google Client ID added first.
-            </div>
-          )}
-
-          {!isLogin && !acceptedPolicies && GOOGLE_CLIENT_ID && (
-            <div className="auth-required-message">
-              Check the policy agreement before using Google sign up.
-            </div>
-          )}
-
-          {isLogin && (
-            <p
-              className="auth-switch"
-              onClick={() => {
-                setIsRecoveringPassword(true);
-                setPasswordResetToken("");
-                setAuthPrompt("");
-                setAuthMessage("");
-              }}
-            >
-              Forgot password?
-            </p>
-          )}
-        </>
-      )}
-
-      <p
-        className="auth-switch"
-        onClick={() => {
-          setIsLogin(!isLogin);
-          setIsRecoveringPassword(false);
-          setPasswordResetToken("");
-          setAcceptedPolicies(false);
-          setAuthPrompt("");
-          setAuthMessage("");
-        }}
-      >
-        {isRecoveringPassword
-          ? "Back to login"
-          : isLogin
-            ? "Need an account? Sign up"
-            : "Already have an account? Login"}
-      </p>
-
-      <button
-        className="auth-secondary-button"
-        onClick={() => {
-          setShowAuth(false);
-          setAuthPrompt("");
-          setAuthMessage("");
-        }}
-      >
-        Close
+    </form>
+    {!isRecoveringPassword && GOOGLE_CLIENT_ID && (
+      <div className="auth-google">
+        <span className="auth-divider">Or continue with</span>
+        {isLogin || acceptedPolicies ? (
+          <>
+            <div className="google-auth-official-button" ref={googleButtonRef} />
+            {!isGoogleButtonReady && <p className="auth-google-status" role="status">Loading Google sign-in…</p>}
+          </>
+        ) : <p className="auth-google-status">Accept the policies to sign up with Google.</p>}
+      </div>
+    )}
+    <div className="auth-switch">
+      {!isRecoveringPassword && (isLogin ? "New to MrktRally? " : "Already have an account? ")}
+      <button type="button" className="auth-text-button" onClick={() => {
+        setIsLogin(isRecoveringPassword || !isLogin);
+        setIsRecoveringPassword(false);
+        setPasswordResetToken("");
+        setAcceptedPolicies(false);
+        setAuthPrompt("");
+        setAuthMessage("");
+      }}>
+        {isRecoveringPassword ? "Back to sign in" : isLogin ? "Create an account" : "Sign in"}
       </button>
-
     </div>
-
-  </div>
-
-), document.body)}
+  </AuthPage>
+)}
 
 {activePolicyKey && POLICY_CONTENT[activePolicyKey] && createPortal((
   <div className="policy-modal-overlay" role="dialog" aria-modal="true" aria-labelledby="policy-modal-title">
@@ -18665,8 +18492,7 @@ return (
   </div>
 ), document.body)}
 
-</div>
-</div>
+</>
 
 );
 }
