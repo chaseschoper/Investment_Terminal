@@ -22,7 +22,7 @@ function FlowDiagram({ diagram, symbol }) {
   return (
     <div className="revenue-flow-diagram-scroll" tabIndex={0} role="region" aria-label="Scrollable income statement diagram">
       <svg viewBox={`0 0 ${diagram.width} ${diagram.height}`} style={{ minWidth: Math.round(diagram.width * .76) }} role="img"
-        aria-label={`${symbol} ${diagram.signed ? "income statement waterfall" : "revenue-to-net-income flow"}`}>
+        aria-label={`${symbol} ${diagram.signed ? "income statement flow with losses" : "revenue-to-net-income flow"}`}>
         {diagram.paths.map(({ d, color, opacity }, index) => <path key={index} d={d} fill={color} fillOpacity={opacity} />)}
         {diagram.rects.map(({ x, y, w, h, color }, index) => (
           <rect key={index} x={x} y={y} width={w} height={h} rx={2} fill={color} />
@@ -98,7 +98,7 @@ function RevenueFlowResults({ apiUrl, company, data }) {
           </div>
         </div>
         <FlowDiagram diagram={diagram} symbol={company.symbol} />
-        {diagram.signed && <p>Each connected group explains the change between two subtotals. Bars below the zero line show losses.</p>}
+        {diagram.signed && <p>Subtotals below the zero line are losses. Each branch connects to the costs or adjustments behind the change.</p>}
         {!breakdown && <p>Segment data is unavailable for this period. The diagram shows consolidated results.</p>}
         {breakdown?.note && <p>{breakdown.note}</p>}
       </section>

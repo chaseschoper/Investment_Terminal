@@ -7,6 +7,14 @@ const STAGES = [
   ["netIncome", "Net income"],
   ["bottomLineNetIncome", "Bottom-line net income"]
 ];
+const LOSS_LABELS = {
+  grossProfit: "Gross loss",
+  operatingIncome: "Operating loss",
+  incomeBeforeTax: "Loss before taxes",
+  netIncomeFromContinuingOperations: "Loss from continuing operations",
+  netIncome: "Net loss",
+  bottomLineNetIncome: "Bottom-line net loss"
+};
 const SEGMENT_COLORS = ["#79b4ff", "#82d5fb", "#a9a7fd", "#79cbd0", "#b1bfdc", "#7d9fbc"];
 const BLUE = "#79b4ff";
 const GREEN = "#53deae";
@@ -89,7 +97,11 @@ export function buildRevenueFlow(statement, breakdown, directCosts, filing) {
   const stages = STAGES.filter(([key]) => number(statement[key]) &&
     (key !== "netIncomeFromContinuingOperations" || includeContinuing) &&
     (key !== "bottomLineNetIncome" || !matches(statement.netIncome, statement.bottomLineNetIncome)))
-    .map(([key, label]) => ({ key, label, value: statement[key] }));
+    .map(([key, label]) => ({
+      key,
+      label: statement[key] < 0 ? LOSS_LABELS[key] || label : label,
+      value: statement[key]
+    }));
   const taxes = line(statement.incomeTaxExpense < 0 ? "Tax benefit" : "Income tax", minus(statement.incomeTaxExpense));
   const belowTax = [
     line("Discontinued operations", statement.netIncomeFromDiscontinuedOperations),
@@ -167,19 +179,18 @@ export function layoutRevenueFlow({ stages, bridges, segments }, format, signedF
   const spacing = (width - 90 - left) / Math.max(1, stages.length - 1);
   const segmentMagnitude = sum(segments.filter(({ value }) => value > 0));
   const max = Math.max(1, segmentMagnitude, ...stages.map(({ value }) => Math.abs(value)));
-  const highest = Math.max(0, ...stages.map(({ value }) => value));
-  const lowest = Math.min(0, ...stages.map(({ value }) => value));
-  const range = Math.max(1, highest - lowest);
-  const yAt = (value) => 47 + (highest - value + range * .08) / (range * 1.16) * 200;
-  const half = 25;
-  const top = signed ? yAt(stages[0]?.value || 0) : 162;
-  const unit = signed ? 200 / (range * 1.16) : 121 / max;
-  const detailY = signed ? 335 : 376;
+  const zero = 276;
+  const unit = (signed ? 112 : 121) / max;
+  const top = signed ? zero - Math.max(0, stages[0]?.value || 0) * unit : 162;
+  const branchBottom = signed ? 432 : 338;
+  const detailY = branchBottom + 38;
   const label = (text, x, y, { color = "#f1f7fd", size = 14, align = "start", maxWidth = 165 } = {}) =>
     labels.push({ text, x, y, color, size, align, maxWidth });
   const rect = (x, y, w, h, color) => rects.push({ x, y, w, h, color });
   const band = (x1, y1, x2, y2, amount, color, opacity) => {
-    if (amount > 0) paths.push({ d: ribbonPath(x1, y1, x2, y2, amount * unit), color, opacity });
+    if (amount <= 0) return;
+    const thickness = Math.max(signed ? 1 : 0, amount * unit);
+    paths.push({ d: ribbonPath(x1, y1, x2, y2, thickness), color, opacity });
   };
 
   let segmentBottom = 0;
@@ -187,8 +198,9 @@ export function layoutRevenueFlow({ stages, bridges, segments }, format, signedF
     let added = 0;
     let deducted = 0;
     let rowTop = 26;
-    const segmentScale = stages[0]?.value > 0 ? stages[0].value / sum(segments) : 1;
-    const target = signed ? left - half : left;
+    const segmentTotal = sum(segments);
+    const revenue = Math.max(0, stages[0]?.value || 0);
+    const segmentScale = revenue > 0 && segmentTotal > 0 ? revenue / segmentTotal : 1;
     segments.forEach(({ label: name, value }, index) => {
       const amount = Math.abs(value) * segmentScale;
       const thickness = Math.max(3, amount * unit);
@@ -199,10 +211,10 @@ export function layoutRevenueFlow({ stages, bridges, segments }, format, signedF
       const textTop = y - (lines.length - 1) * 8 - 4;
       const sourceY = y - amount * unit / 2;
       if (value >= 0) {
-        band(221, sourceY, target, top + added, amount, color, .48);
+        band(221, sourceY, left, top + added, amount, color, .48);
         added += amount * unit;
       } else {
-        band(target, top + stages[0].value * unit + deducted, 221, sourceY, amount, RED, .57);
+        band(left, top + revenue * unit + deducted, 221, sourceY, amount, RED, .57);
         deducted += amount * unit;
       }
       rect(215, y - thickness / 2, 6, thickness, color);
@@ -214,27 +226,19 @@ export function layoutRevenueFlow({ stages, bridges, segments }, format, signedF
   }
 
   if (signed) {
-    const zero = yAt(0);
-    rect(left - 36, zero, width - left + 2, 1, "#416078");
-    label(format(0), left - 39, zero + 4, { color: MUTED, align: "end", size: 11 });
-    stages.forEach(({ key, label: name, value }, index) => {
-      const x = left + spacing * index;
-      const y = yAt(value);
-      const color = value < 0 ? RED : key === "revenue" ? BLUE : GREEN;
-      rect(x - half, Math.min(y, zero), half * 2, Math.max(2, Math.abs(y - zero)), color);
-      wrapFlowLabel(name, 24).forEach((text, i, lines) =>
-        label(text, x, 274 - (lines.length - 1 - i) * 15, { align: "middle", size: 13 }));
-      label(format(value), x, 296, { align: "middle", color, size: 16 });
-    });
-  } else {
-    stages.forEach(({ label: name, value, key }, index) => {
-      const x = left + spacing * index;
-      rect(x, top, 8, Math.max(2, value * unit), index === 0 ? BLUE : GREEN);
-      wrapFlowLabel(name, 24).forEach((text, i, lines) =>
-        label(text, x + 3, 111 - (lines.length - 1 - i) * 15, { align: "middle", size: 13 }));
-      label(format(value), x + 3, 137, { align: "middle", color: key === "revenue" ? BLUE : GREEN, size: 18 });
-    });
+    rect(left - 20, zero, width - left - 25, 1, "#416078");
+    label(format(0), width - 39, zero + 4, { color: MUTED, size: 11 });
   }
+
+  stages.forEach(({ label: name, value, key }, index) => {
+    const x = left + spacing * index;
+    const color = value < 0 ? RED : key === "revenue" ? BLUE : GREEN;
+    const y = signed ? zero - Math.max(0, value) * unit : top;
+    rect(x, y, 8, Math.max(2, Math.abs(value) * unit), color);
+    wrapFlowLabel(name, 24).forEach((text, i, lines) =>
+      label(text, x + 3, 111 - (lines.length - 1 - i) * 15, { align: "middle", size: 13 }));
+    label(format(value), x + 3, 137, { align: "middle", color, size: 18 });
+  });
 
   let detailBottom = detailY;
   bridges.forEach(({ from, to, change, adjustments }, index) => {
@@ -246,17 +250,32 @@ export function layoutRevenueFlow({ stages, bridges, segments }, format, signedF
     let anchorY;
 
     if (signed) {
-      const before = yAt(from.value);
-      const after = yAt(to.value);
-      anchorY = Math.max(before, after);
-      if (change === 0) {
-        rect(x + half, before, spacing - half * 2, 1.5, "#59758e");
-      } else {
-        const stepHalf = 19;
-        const connector = spacing / 2 - half - stepHalf;
-        rect(x + half, before, connector, 1.5, "#59758e");
-        rect(middle - stepHalf, Math.min(before, after), stepHalf * 2, Math.max(2, Math.abs(after - before)), change < 0 ? "#c9576b" : "#30aa88");
-        rect(middle + stepHalf, after, connector, 1.5, "#59758e");
+      const fromProfit = Math.max(0, from.value);
+      const toProfit = Math.max(0, to.value);
+      const fromLoss = Math.max(0, -from.value);
+      const toLoss = Math.max(0, -to.value);
+      const carriedProfit = Math.min(fromProfit, toProfit);
+      const carriedLoss = Math.min(fromLoss, toLoss);
+      const lossY = zero + carriedLoss * unit;
+      band(x + 8, zero - fromProfit * unit, next, zero - toProfit * unit, carriedProfit, index === 0 ? BLUE : GREEN, .43);
+      band(x + 8, zero, next, zero, carriedLoss, RED, .49);
+      anchorY = lossY;
+
+      if (change !== 0) {
+        const branch = middle - 2.5;
+        const branchY = branchBottom - Math.abs(change) * unit;
+        // Crossing zero uses two ribbons on the same adjustment node. Their amounts add up to the change.
+        if (change < 0) {
+          const spentProfit = fromProfit - carriedProfit;
+          band(x + 8, zero - spentProfit * unit, branch, branchY, spentProfit, RED, .52);
+          band(branch + 5, branchY + spentProfit * unit, next, lossY, toLoss - carriedLoss, RED, .52);
+        } else {
+          const recoveredLoss = fromLoss - carriedLoss;
+          band(x + 8, lossY, branch, branchY, recoveredLoss, GREEN, .56);
+          band(branch + 5, branchY + recoveredLoss * unit, next, zero - (toProfit - carriedProfit) * unit, toProfit - carriedProfit, GREEN, .56);
+        }
+        rect(branch, branchY, 5, Math.max(2, Math.abs(change) * unit), tone);
+        anchorY = branchBottom;
       }
     } else {
       const carried = Math.min(from.value, to.value);
@@ -264,13 +283,13 @@ export function layoutRevenueFlow({ stages, bridges, segments }, format, signedF
       anchorY = top + carried * unit;
       if (change !== 0) {
         const extra = Math.abs(change);
-        const y = 338 - extra * unit;
+        const y = branchBottom - extra * unit;
         const branch = change < 0 ? x + spacing * .78 : x + spacing * .28;
         if (change < 0) band(x + 8, top + carried * unit, branch, y, extra, RED, .52);
         else band(branch + 5, y, next, top + carried * unit, extra, GREEN, .56);
         rect(branch, y, 5, Math.max(2, extra * unit), tone);
         anchorX = branch + 2;
-        anchorY = Math.max(y + 2, 338);
+        anchorY = Math.max(y + 2, branchBottom);
       }
     }
 
